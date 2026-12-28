@@ -1,17 +1,18 @@
-import { canvasImporter } from './browser/canvasImporter'
-import { indexedDbImages, indexedDbProgress, indexedDbPuzzles } from './browser/indexedDb'
 import { browserFiles } from './browser/browserFiles'
+import { canvasImporter } from './browser/canvasImporter'
+import { modelStores, pictureStores } from './browser/indexedDb'
 import { localPreferences } from './browser/localPreferences'
+import { modelImporter } from './browser/modelImporter'
 import { webAudioSound } from './browser/webAudioSound'
 import type { Services } from './contracts'
 
 /** The one place that picks implementations. Swap in API-backed stores here. */
 export const createServices = (): Services => ({
-  puzzles: indexedDbPuzzles,
-  images: indexedDbImages,
-  progress: indexedDbProgress,
+  sources: [
+    { source: 'model', importer: modelImporter, ...modelStores },
+    { source: 'picture', importer: canvasImporter, ...pictureStores },
+  ],
   preferences: localPreferences,
-  importer: canvasImporter,
   sound: webAudioSound,
   files: browserFiles,
 })

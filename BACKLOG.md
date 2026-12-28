@@ -14,10 +14,24 @@ Save every puzzle to one file and restore it on another device or after clearing
 
 The storage interfaces in `src/services/contracts.ts` are ready for it. Revisit `RISKS.md` first.
 
-## More piece shapes and 3D styles
+## More piece shapes and styles
 
-The interfaces in `src/core/contracts.ts` allow for both. The new game screen needs a picker once there is more than one
+The interfaces in `src/core/contracts.ts` allow for both. The new game screen needs a picker once a source has more than one
 style or shape.
+
+## Before 3D puzzles are released
+
+- Play the 50-piece helmet to the end on a real phone.
+- Decide that the cut and the `.jigsaw3d` format are final, then add saved samples to the tests.
+- Tidy the small plain scraps that show where thin parts, such as hoses, are cut.
+
+## Compressed 3D models
+
+Models using Draco, Meshopt or KTX2 are refused with a message. Supporting them means shipping their decoders.
+
+## Harder 3D mode
+
+Pieces always lie the right way round. A harder mode could have the player turn them.
 
 ## Decide the running A/B tests
 

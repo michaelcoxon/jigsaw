@@ -19,6 +19,11 @@ export default defineConfig({
       injectRegister: 'script-defer',
       workbox: {
         globPatterns: ['**/*.{html,js,css,svg,png,woff2}'],
+        // The 3D code is large, so it is kept only once someone opens a 3D puzzle. Then it works offline too.
+        globIgnores: ['**/lazy-*'],
+        runtimeCaching: [
+          { urlPattern: /\/lazy-[^/]+\.js$/, handler: 'CacheFirst', options: { cacheName: 'lazy-code', expiration: { maxEntries: 8 } } },
+        ],
         cleanupOutdatedCaches: true,
         // Needed for the takeover above: the plugin only sets these itself when its own client code is used.
         skipWaiting: true,
@@ -38,6 +43,8 @@ export default defineConfig({
       },
     }),
   ],
+  // Names the code that isn't needed at the start, so that the service worker can tell it apart.
+  build: { chunkSizeWarningLimit: 900, rollupOptions: { output: { chunkFileNames: 'assets/lazy-[name]-[hash].js' } } },
   // A separate cache lets the browser tests run next to an open dev server.
   cacheDir: process.env.E2E ? 'node_modules/.vite-e2e' : undefined,
 })

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { Assembly } from '../../src/core/assembly'
-import type { PieceDef, Vec } from '../../src/core/contracts'
+import type { Vec } from '../../src/core/contracts'
 import { nearby } from '../../src/styles/classic2d/ringScatter'
 
 /** Pieces in a row, each next to the one before. Assembly only looks at ids and neighbours. */
@@ -8,10 +8,10 @@ const row = (count: number) =>
   Array.from({ length: count }, (_, id) => ({
     id,
     neighbours: [id - 1, id + 1].filter((n) => n >= 0 && n < count),
-  })) as unknown as PieceDef[]
+  }))
 
 const assemble = (count: number, groups: { pose: Vec; pieces: number[] }[]) =>
-  Assembly.restore<Vec>(row(count), nearby, { version: 1, groups })!
+  Assembly.restore(row(count), nearby, { version: 1, groups })!
 
 test('a loose piece moves to the section it is dropped on', () => {
   const a = assemble(4, [{ pose: { x: 0, y: 0 }, pieces: [0, 1, 2] }, { pose: { x: 5, y: 4 }, pieces: [3] }])

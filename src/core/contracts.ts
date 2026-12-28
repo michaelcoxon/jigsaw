@@ -3,10 +3,12 @@
  * depends on these interfaces, never on a concrete implementation.
  *
  *  - EdgeShape    what the line between two pieces looks like
- *  - CutLayout    how a picture is divided into pieces
- *  - Scatter      where loose pieces start
  *  - JoinRule     when two pieces count as fitting together
- *  - PuzzleStyle  bundles the above with a playable view (2D canvas today, WebGL later)
+ *  - PuzzleStyle  one way of making puzzles, such as flat pictures or 3D models
+ *  - OpenSource   a player's file, opened by a style and ready to cut
+ *  - Cut          its pieces, which can be previewed and played
+ *
+ * What a source, a piece or a position is differs by style, so it never leaves the style.
  */
 
 export interface Vec {
@@ -96,21 +98,10 @@ export interface EdgeShape {
   needsFitting(values: ShapeValues): boolean
 }
 
-export interface PieceDef {
+/** All that joining needs to know about a piece. Each style adds its own geometry. */
+export interface PieceLinks {
   id: number
-  /** Closed outline, in the coordinates of the solved puzzle. */
-  outline: Curve
-  bounds: Rect
-  centre: Vec
   neighbours: readonly number[]
-  /** The outline without knobs or holes. Together with `outline`, everywhere the piece can be held. */
-  grip: Curve
-}
-
-export interface Cut {
-  width: number
-  height: number
-  pieces: readonly PieceDef[]
 }
 
 export interface CutPlan {
@@ -119,34 +110,12 @@ export interface CutPlan {
   label: string
 }
 
-export interface PlanRequest {
-  imageWidth: number
-  imageHeight: number
-  targetPieces: number
-}
-
-export interface CutRequest extends PlanRequest {
-  seed: number
-  shape: EdgeShape
-  values: ShapeValues
-}
-
-export interface CutLayout {
-  id: string
-  plan(request: PlanRequest): CutPlan
-  cut(request: CutRequest): Cut
-}
-
 /**
- * A pose is a piece's displacement from its solved position. Pieces that fit
- * together therefore share a pose. 2D uses a vector; 3D could add rotation.
+ * A pose is where a piece is, relative to its solved position. 2D uses an offset; 3D adds rotation.
+ * The rule also gets the two pieces, for styles where fitting depends on the edge they share.
  */
-export interface JoinRule<Pose> {
-  fits(a: Pose, b: Pose, tolerance: number): boolean
-}
-
-export interface Scatter<Pose> {
-  place(cut: Cut, rng: Rng, viewAspect: number): Pose[]
+export interface JoinRule<Pose, Piece extends PieceLinks = PieceLinks> {
+  fits(a: Pose, b: Pose, tolerance: number, pieces: readonly [Piece, Piece]): boolean
 }
 
 /** JSON-safe saved positions. Only the style that wrote it can interpret it. */
@@ -173,9 +142,6 @@ export interface PlayOptions {
 
 export interface GameOptions {
   host: HTMLElement
-  /** Must stay open until the game is disposed. */
-  image: ImageBitmap
-  cut: Cut
   seed: number
   snapshot: GameSnapshot | null
   options: PlayOptions
@@ -194,18 +160,57 @@ export interface Game {
 
 export interface PreviewOptions {
   canvas: HTMLCanvasElement
-  image: ImageBitmap | null
-  cut: Cut
-  /** "detail" shows a few middle pieces, pulled slightly apart. */
+  /** "detail" shows a few pieces, pulled slightly apart. */
   mode: 'whole' | 'detail'
   bevel: PlayOptions['bevel']
 }
 
+export interface CutSettings {
+  targetPieces: number
+  seed: number
+  shape: EdgeShape
+  values: ShapeValues
+}
+
+/** The pieces of one puzzle. */
+export interface Cut {
+  /** Width over height of the "whole" preview. */
+  aspect: number
+  /** For the player, when the source doesn't make good pieces. */
+  warning: string | null
+  /** May return a function that stops the preview from responding. */
+  preview(options: PreviewOptions): (() => void) | void
+  createGame(options: GameOptions): Game
+}
+
+/** A player's file, ready to cut. Must stay open until its games and previews are done. */
+export interface OpenSource {
+  cut(settings: CutSettings): Cut
+  /** Shows the finished puzzle, small, for the player to compare with. Returns a function that removes it. */
+  showReference(host: HTMLElement): () => void
+  close(): void
+}
+
+/** JSON-safe facts about a source that its puzzles store, such as a picture's size. */
+export type SourceFacts = Readonly<Record<string, unknown>>
+
 export interface PuzzleStyle {
   id: string
   name: string
-  layout: CutLayout
+  /** What its puzzles are made of. The services for the same kind of source keep them. */
+  source: string
+  /** For people: what the finished puzzle is. */
+  noun: string
+  pieces: { min: number; max: number; initial: number }
   shapes: readonly EdgeShape[]
-  drawPreview(options: PreviewOptions): void
-  createGame(options: GameOptions): Game
+  /** The play options that make a difference in this style. */
+  uses: readonly (keyof PlayOptions)[]
+  /** What a cut will give, without opening the source. */
+  plan(facts: SourceFacts, targetPieces: number): CutPlan
+  /** Takes the facts it needs from untrusted data. Null when they are missing or out of range. */
+  readFacts(data: Readonly<Record<string, unknown>>): SourceFacts | null
+  /** Rejects with a message for the player when the file can't be used. */
+  open(source: Blob, facts: SourceFacts): Promise<OpenSource>
+  /** One piece as a flat outline, for decoration while there is no source yet. */
+  samplePiece(settings: CutSettings): Curve
 }

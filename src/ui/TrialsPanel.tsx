@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useApp } from '../app/context'
+import type { PlayOptions } from '../core/contracts'
 import { Button, IconButton, Segmented } from './kit'
 
 /** One A/B test: the switch, then what is compared, why, and how to decide. */
@@ -86,7 +87,11 @@ export function SetupTrialsPanel({ spread, onSpread, onClose }: { spread: number
  * Gameplay A/B tests, switchable while playing. When one is decided, remove its
  * Trial here, its preference, and the losing options in the puzzle style.
  */
-export function TrialsPanel({ spread, onTrySpread, onClose }: {
+export function TrialsPanel({ uses, noun, spread, onTrySpread, onClose }: {
+  /** The options that this puzzle's style responds to. Tests of the others are left out. */
+  uses: readonly (keyof PlayOptions)[]
+  /** What the puzzle is of, such as "picture". */
+  noun: string
   /** What this puzzle was cut with. */
   spread: number
   onTrySpread(): void
@@ -94,8 +99,8 @@ export function TrialsPanel({ spread, onTrySpread, onClose }: {
 }) {
   const { preferences, setPreferences } = useApp()
   return (
-    <Panel intro="Keep playing while you switch. Seams and bevels change on the board straight away." onClose={onClose}>
-      <Trial
+    <Panel intro={uses.includes('seams') ? 'Keep playing while you switch. Seams and bevels change on the board straight away.' : 'These tests are for the next puzzle you make.'} onClose={onClose}>
+      {uses.includes('seams') && <Trial
         title="Seams between joined pieces"
         note={
           <>
@@ -125,9 +130,9 @@ export function TrialsPanel({ spread, onTrySpread, onClose }: {
           ]}
           onChange={(seams) => setPreferences({ seams })}
         />
-      </Trial>
+      </Trial>}
 
-      <Trial
+      {uses.includes('bevel') && <Trial
         title="Bevel strength"
         note={
           <>
@@ -154,13 +159,13 @@ export function TrialsPanel({ spread, onTrySpread, onClose }: {
           ]}
           onChange={(bevel) => setPreferences({ bevel })}
         />
-      </Trial>
+      </Trial>}
 
       <SpreadTrial value={preferences.spread} onChange={(value) => setPreferences({ spread: value })}>
         <p className="mt-2 text-sm text-muted">
           This puzzle was cut at ±{Math.round(spread * 100)}%, and its pieces never change. The slider is for new puzzles.
         </p>
-        <Button className="mt-3 w-full" onClick={onTrySpread}>Try it on this picture</Button>
+        <Button className="mt-3 w-full" onClick={onTrySpread}>Try it on this {noun}</Button>
       </SpreadTrial>
     </Panel>
   )

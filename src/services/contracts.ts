@@ -3,7 +3,7 @@
  * records are plain JSON with UUID ids, so an HTTP implementation can replace
  * the browser one in `createServices` without touching the UI or the game.
  */
-import type { GameSnapshot, PlayOptions, ShapeValues } from '../core/contracts'
+import type { GameSnapshot, PlayOptions, ShapeValues, SourceFacts } from '../core/contracts'
 
 export interface PuzzleSettings {
   styleId: string
@@ -14,15 +14,14 @@ export interface PuzzleSettings {
 }
 
 /**
- * Everything needed to cut the same pieces again from the same picture, in one
- * self-contained JSON object. The picture itself is stored separately.
+ * Everything needed to cut the same pieces again from the same source, in one
+ * self-contained JSON object. The source itself, such as a picture, is stored separately.
  */
 export interface PuzzleDefinition extends PuzzleSettings {
   /** The format of this object, not of the cutting code. */
   version: 1
-  /** The grid follows the picture's proportions. */
-  imageWidth: number
-  imageHeight: number
+  /** What the style's `readFacts` returned, such as `imageWidth` and `imageHeight` for a picture. */
+  readonly [fact: string]: unknown
 }
 
 export type TryStatus = 'active' | 'unfinished' | 'completed'
@@ -46,7 +45,7 @@ export interface Background {
   texture: 'plain' | 'felt' | 'wood'
 }
 
-/** One picture and one cut. Once made, only its name and tries change. */
+/** One source, such as a picture, and one cut. Once made, only its name and tries change. */
 export interface PuzzleRecord {
   /** The format of this record, apart from its definition, which has its own. */
   version: 1
@@ -55,6 +54,7 @@ export interface PuzzleRecord {
   createdAt: number
   /** When it was last actually played. Orders the list. */
   updatedAt: number
+  /** The source file. Named after pictures, which came first. */
   imageId: string
   /** Small data URL, so the list needs no extra requests. */
   thumbnail: string
@@ -72,8 +72,9 @@ export interface PuzzleRepository {
   delete(id: string): Promise<void>
 }
 
-export interface ImageStore {
-  save(image: Blob): Promise<string>
+/** The files that puzzles are made from. */
+export interface SourceStore {
+  save(source: Blob): Promise<string>
   load(id: string): Promise<Blob | null>
   delete(id: string): Promise<void>
 }
@@ -97,23 +98,23 @@ export interface PreferencesStore {
   save(preferences: Preferences): Promise<void>
 }
 
-export interface Picture {
+/** A file as a puzzle will store it. */
+export interface PuzzleSource {
   blob: Blob
-  width: number
-  height: number
+  facts: SourceFacts
   thumbnail: string
 }
 
-export interface ImportedImage extends Picture {
-  bitmap: ImageBitmap
+export interface ImportedSource extends PuzzleSource {
   suggestedTitle: string
 }
 
-export interface ImageImporter {
+export interface SourceImporter {
+  accepts(file: File): boolean
   /** Rejects with a message that can be shown to the player. */
-  import(file: File): Promise<ImportedImage>
-  /** Opens a picture that is already in the app's own format, without recompressing it. */
-  open(blob: Blob): Promise<Picture>
+  import(file: File): Promise<ImportedSource>
+  /** Opens a file that is already in the app's own format, without changing it. */
+  open(blob: Blob): Promise<PuzzleSource>
 }
 
 export interface FileSender {
@@ -126,12 +127,20 @@ export interface SoundPlayer {
   complete(): void
 }
 
-export interface Services {
+/** Everything for puzzles made from one kind of source. Each kind has its own, with the same interface. */
+export interface SourceServices {
+  /** The `source` of the styles these are for. */
+  source: string
+  importer: SourceImporter
   puzzles: PuzzleRepository
-  images: ImageStore
+  images: SourceStore
   progress: ProgressStore
+}
+
+export interface Services {
+  /** The first importer that accepts a file gets it, so the last should accept anything. */
+  sources: readonly SourceServices[]
   preferences: PreferencesStore
-  importer: ImageImporter
   sound: SoundPlayer
   files: FileSender
 }

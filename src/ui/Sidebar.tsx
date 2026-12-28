@@ -4,6 +4,7 @@ import { isPuzzleFile, PuzzleFileError } from '../app/puzzleFile'
 import { useApp, useLibraryState } from '../app/context'
 import type { PuzzleRecord } from '../services/contracts'
 import { bestTry, formatTime } from '../core/tries'
+import { resolveStyle } from '../styles/registry'
 import { ActionMenu, Button, Dialog, Icon, IconButton, SplitButton } from './kit'
 import { RetryDialog } from './RetryDialog'
 
@@ -69,7 +70,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
       console.error(error)
       setProblem({
         title: 'Puzzle not exported',
-        text: `“${puzzle.title}” couldn’t be exported. Its picture may have been cleared from browser storage.`,
+        text: `“${puzzle.title}” couldn’t be exported. Its ${resolveStyle(puzzle.definition.styleId, puzzle.definition.shapeId).style.noun} may have been cleared from browser storage.`,
       })
     }
   }
@@ -78,7 +79,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
     const title = 'Puzzle not imported'
     // Phones don't know the file type, so the picker can't filter for it.
     if (!isPuzzleFile(file.name)) {
-      setProblem({ title, text: `“${file.name}” isn’t a puzzle file. Choose one that ends in .jigsaw. To use a picture, choose New puzzle.` })
+      setProblem({ title, text: `“${file.name}” isn’t a puzzle file. Choose one that ends in .jigsaw or .jigsaw3d. To use a picture or 3D model, choose New puzzle.` })
       return
     }
     try {

@@ -2,6 +2,9 @@ import { expect, test } from '@playwright/test'
 import { isPuzzleFile, PuzzleFileError, readPuzzleFile, writePuzzleFile } from '../../src/app/puzzleFile'
 import type { Background, PuzzleDefinition } from '../../src/services/contracts'
 import { classic2d } from '../../src/styles/classic2d'
+import { gridLayout } from '../../src/styles/classic2d/gridLayout'
+import { shell3d } from '../../src/styles/shell3d'
+import { ballGlb } from '../helpers/ball'
 
 const definition: PuzzleDefinition = {
   version: 1,
@@ -116,7 +119,49 @@ test('a missing or unusable background becomes plain instead of refusing the puz
 test('the variance travels with the puzzle, so a shared one has exactly the same pieces', async () => {
   const shapeValues = { ...definition.shapeValues, spread: 0.35 }
   const { definition: read } = await readPuzzleFile(await write({ shapeValues }))
-  const cut = (d: PuzzleDefinition) => classic2d.layout.cut({ ...d, shape: classic2d.shapes[0], values: d.shapeValues })
+  const cut = (d: PuzzleDefinition) => gridLayout.cut({ ...d, imageWidth: 640, imageHeight: 480, shape: classic2d.shapes[0], values: d.shapeValues })
   expect(cut(read)).toEqual(cut({ ...definition, shapeValues }))
   expect(cut(read)).not.toEqual(cut(definition))
+})
+
+const modelDefinition: PuzzleDefinition = {
+  version: 1,
+  styleId: shell3d.id,
+  shapeId: shell3d.shapes[0].id,
+  shapeValues: { ...shell3d.shapes[0].defaults },
+  targetPieces: 50,
+  seed: 42,
+}
+const writeModel = (changes: object = {}) =>
+  writePuzzleFile({ title: 'Helmet', definition: { ...modelDefinition, ...changes }, background, image: new Blob([new Uint8Array(ballGlb())]) })
+
+test('a 3D puzzle survives being written and read, and its file is still a model', async () => {
+  const file = await writeModel()
+  expect(file.name).toBe('Helmet.jigsaw3d')
+  expect(isPuzzleFile(file.name)).toBe(true)
+  const bytes = Buffer.from(await file.arrayBuffer())
+  expect(bytes.subarray(0, 4).toString()).toBe('glTF')
+  expect(bytes.readUInt32LE(8)).toBe(bytes.length)
+  const { image: model, ...read } = await readPuzzleFile(file)
+  expect(read).toEqual({ title: 'Helmet', definition: modelDefinition, background })
+  expect(Buffer.from(await model.arrayBuffer()).equals(ballGlb())).toBe(true)
+})
+
+test('3D puzzle files are checked as strictly as flat ones', async () => {
+  const good = new Uint8Array(await (await writeModel()).arrayBuffer())
+  const bad = [
+    new File([], 'a.jigsaw3d'),
+    new File([new Uint8Array(ballGlb())], 'a.jigsaw3d'), // An ordinary model.
+    new File([good.slice(0, good.length - 40)], 'a.jigsaw3d'),
+    new File([good], 'a.jigsaw'), // The wrong kind of file for its name.
+  ]
+  for (const file of bad) expect(await refusal(file)).toContain('damaged')
+  expect(await refusal(await writeModel({ targetPieces: 500 }))).toContain('out of range')
+  expect(await refusal(await writeModel({ shapeId: 'star' }))).toContain('newer version')
+})
+
+test('a flat puzzle can’t pose as a 3D one, or the other way round', async () => {
+  // The style decides the kind of file, so a picture can't go into a model's file.
+  await expect(write({ styleId: shell3d.id })).rejects.toThrow('Not a GLB')
+  await expect(writeModel({ styleId: classic2d.id, shapeId: classic2d.shapes[0].id })).rejects.toThrow()
 })

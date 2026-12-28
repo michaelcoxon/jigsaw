@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
 import { currentTry, notSaved } from '../app/library'
 import { Stopwatch } from '../app/stopwatch'
-import type { Game, PlayOptions } from '../core/contracts'
+import { ShownError } from '../core/errors'
+import type { Game, OpenSource, PlayOptions } from '../core/contracts'
 import { SPREAD } from '../core/spread'
 import { bestTry, formatTime } from '../core/tries'
 import type { PuzzleRecord, TryRecord } from '../services/contracts'
@@ -28,9 +29,17 @@ interface Props {
   onNewSettings(puzzle: PuzzleRecord, spread?: number): void
 }
 
+/** The finished puzzle, drawn by its style. */
+function Reference({ source, className }: { source: OpenSource; className: string }) {
+  const host = useRef<HTMLSpanElement>(null)
+  useEffect(() => source.showReference(host.current!), [source])
+  return <span ref={host} className={`block ${className}`} />
+}
+
 /** Mount with the try's id as key: each try gets a fresh game and stopwatch. */
 export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNewSettings }: Props) {
   const { services, library, preferences, setPreferences } = useApp()
+  const { style } = resolveStyle(puzzle.definition.styleId, puzzle.definition.shapeId)
   const current = currentTry(puzzle)
   const [initial] = useState({ puzzle, attempt: current })
   const [watch] = useState(() => new Stopwatch(initial.attempt.elapsedMs))
@@ -43,7 +52,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
 
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState<string | null>(null)
-  const [imageUrl, setImageUrl] = useState<string | null>(null)
+  const [source, setSource] = useState<OpenSource | null>(null)
   const [started, setStarted] = useState(initial.attempt.startedAt !== null)
   // A try that was already under way opens paused, so a reload never costs time.
   const [paused, setPaused] = useState(initial.attempt.status === 'active' && initial.attempt.startedAt !== null)
@@ -79,32 +88,27 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
 
   useEffect(() => {
     let stale = false
-    let url: string | null = null
-    let image: ImageBitmap | null = null
+    let source: OpenSource | null = null
     let saveTimer = 0
     const { definition, imageId } = initial.puzzle
     const { attempt } = initial
 
     async function start() {
       const { style, shape } = resolveStyle(definition.styleId, definition.shapeId)
-      const [blob, snapshot] = await Promise.all([services.images.load(imageId), services.progress.load(attempt.id)])
+      const stores = library.storesOf(initial.puzzle.id)
+      const [blob, snapshot] = await Promise.all([stores.images.load(imageId), stores.progress.load(attempt.id)])
       if (!blob) throw new Error('Image is missing')
-      image = await createImageBitmap(blob)
-      if (stale) return image.close()
-      url = URL.createObjectURL(blob)
-      setImageUrl(url)
-      const cut = style.layout.cut({
-        imageWidth: definition.imageWidth,
-        imageHeight: definition.imageHeight,
+      source = await style.open(blob, definition)
+      if (stale) return source.close()
+      setSource(source)
+      const cut = source.cut({
         targetPieces: definition.targetPieces,
         seed: definition.seed,
         shape,
         values: definition.shapeValues,
       })
-      game.current = style.createGame({
+      game.current = cut.createGame({
         host: host.current!,
-        image,
-        cut,
         seed: definition.seed,
         snapshot,
         options: options.current,
@@ -138,7 +142,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
 
     start().catch((error) => {
       console.error(error)
-      if (!stale) setFailure('This puzzle couldn’t be opened. Its picture may have been cleared from browser storage.')
+      if (!stale) setFailure(error instanceof ShownError ? error.message : `This puzzle couldn’t be opened. Its ${style.noun} may have been cleared from browser storage.`)
     })
 
     return () => {
@@ -147,10 +151,10 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
       void persist()
       game.current?.dispose()
       game.current = null
-      image?.close()
-      if (url) URL.revokeObjectURL(url)
+      setSource(null)
+      source?.close()
     }
-  }, [initial, services, persist, watch])
+  }, [initial, services, library, style, persist, watch])
 
   useEffect(() => {
     if (complete || !started) return
@@ -223,8 +227,8 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
           className="disabled:invisible"
         />
         <div className="flex w-full justify-between sm:w-auto sm:border-l sm:border-line sm:pl-1">
-          <IconButton icon="image" label="Show picture" aria-pressed={preferences.showReference} onClick={() => setPreferences({ showReference: !preferences.showReference })} />
-          <IconButton icon="sliders" label="Play settings" onClick={() => setDialog('settings')} />
+          <IconButton icon="image" label={`Show ${style.noun}`} aria-pressed={preferences.showReference} onClick={() => setPreferences({ showReference: !preferences.showReference })} />
+          {style.uses.includes('holes') && <IconButton icon="sliders" label="Play settings" onClick={() => setDialog('settings')} />}
           <IconButton icon={preferences.muted ? 'muted' : 'sound'} label={preferences.muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => setPreferences({ muted: !preferences.muted })} />
           <IconButton icon="history" label="Tries" onClick={() => setDialog('tries')} />
           <IconButton icon="flask" label="Tests" aria-pressed={trialsOpen} onClick={() => onTrials(!trialsOpen)} />
@@ -244,14 +248,14 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
             <IconButton icon="fit" label="Show all pieces" onClick={() => game.current?.fit()} />
           </div>
         )}
-        {!paused && preferences.showReference && imageUrl && (
+        {!paused && preferences.showReference && source && (
           <button
             type="button"
-            aria-label={bigReference ? 'Shrink picture' : 'Enlarge picture'}
+            aria-label={`${bigReference ? 'Shrink' : 'Enlarge'} ${style.noun}`}
             onClick={() => setBigReference(!bigReference)}
             className={`absolute left-3 rounded-lg bg-raised p-1.5 shadow-md ${trialsOpen ? 'bottom-[calc(50%+0.75rem)] md:bottom-3' : 'bottom-3'}`}
           >
-            <img src={imageUrl} alt="The finished picture" className={bigReference ? 'max-h-[60vh] max-w-[70vw] md:max-w-[45vw]' : 'max-h-32 max-w-40'} />
+            <Reference source={source} className={bigReference ? '*:max-h-[60vh] *:max-w-[70vw] md:*:max-w-[45vw]' : '*:max-h-32 *:max-w-40'} />
           </button>
         )}
         {paused && !loading && (
@@ -268,6 +272,8 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
         )}
         {trialsOpen && (
           <TrialsPanel
+            uses={style.uses}
+            noun={style.noun}
             spread={puzzle.definition.shapeValues[SPREAD] ?? 0}
             onTrySpread={() => onNewSettings(puzzle, preferences.spread)}
             onClose={() => onTrials(false)}
@@ -302,7 +308,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
                 : `Your best is still ${formatTime(previousBest.elapsedMs)}.`}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button look="primary" onClick={() => setDialog(null)}>See the picture</Button>
+            <Button look="primary" onClick={() => setDialog(null)}>See the {style.noun}</Button>
             <Button onClick={() => setDialog('tries')}>See tries</Button>
             <Button onClick={() => setDialog('retry')}>Retry puzzle</Button>
           </div>

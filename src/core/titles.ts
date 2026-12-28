@@ -12,3 +12,6 @@ export function numberedTitle(title: string, taken: readonly string[]): string {
   while (used.has(`${stem} ${n}`)) n++
   return `${stem} ${n}`
 }
+
+/** A puzzle's first name, from the file it is made of. */
+export const titleOf = (fileName: string) => fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Untitled'

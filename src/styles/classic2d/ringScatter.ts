@@ -1,9 +1,10 @@
-import type { JoinRule, Scatter, Vec } from '../../core/contracts'
+import type { JoinRule, Rng, Vec } from '../../core/contracts'
 import { shuffle } from '../../core/rng'
+import type { FlatCut } from './flat'
 
 /** Lays loose pieces around an empty middle that is big enough to build the picture in. */
-export const ringScatter: Scatter<Vec> = {
-  place(cut, rng, viewAspect) {
+export const ringScatter = {
+  place(cut: FlatCut, rng: Rng, viewAspect: number): Vec[] {
     const pitch = 12 + Math.max(...cut.pieces.map((p) => Math.max(p.bounds.width, p.bounds.height)))
     const mid = { x: cut.width / 2, y: cut.height / 2 }
     const clearX = cut.width / 2 + pitch / 2

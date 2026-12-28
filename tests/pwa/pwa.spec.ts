@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { build } from 'vite'
+import { ballGlb } from '../helpers/ball'
 
 /**
  * The service worker exists only in builds, so these tests build the app twice, as an old and a new
@@ -27,6 +28,8 @@ let site: string
 /** What the server has right now, or null when it can't be reached. */
 let deployed: 'old' | 'new' | null
 
+// For the 3D test: the browser uses the computer's graphics card if there is one.
+test.use({ launchOptions: { args: ['--enable-gpu'] } })
 // The tests share the server, so they take turns.
 test.describe.configure({ mode: 'default' })
 
@@ -88,6 +91,36 @@ test('after one visit, puzzles can be made and reopened without a connection', a
   await expect(page.getByTestId('board')).toBeVisible()
   // The app's own font comes from the cache too.
   expect(await page.evaluate(async () => (await document.fonts.ready, [...document.fonts].some((f) => f.status === 'loaded')))).toBe(true)
+})
+
+test('the 3D code is fetched only when it is first used, and then works without a connection', async ({ page }) => {
+  test.slow()
+  // Without a graphics card, drawing a model takes seconds.
+  const slowly = { timeout: 25_000 }
+  await visit(page)
+  const kept = () =>
+    page.evaluate(async () => {
+      const all = await Promise.all((await caches.keys()).map(async (name) => (await (await caches.open(name)).keys()).map((r) => r.url)))
+      return all.flat().filter((url) => url.includes('/lazy-')).length
+    })
+  const model = { name: 'ball.glb', mimeType: 'model/gltf-binary', buffer: ballGlb() }
+  expect(await kept()).toBe(0)
+
+  deployed = null
+  await page.getByLabel('Choose an image').setInputFiles(model)
+  await expect(page.getByRole('alert')).toContainText('couldn’t be downloaded')
+
+  deployed = 'old'
+  await page.reload()
+  await page.getByLabel('Choose an image').setInputFiles(model)
+  await expect(page.getByTestId('preview-whole')).toBeVisible(slowly)
+  await expect.poll(kept).toBeGreaterThan(0)
+
+  deployed = null
+  await page.reload()
+  await page.getByLabel('Choose an image').setInputFiles(model)
+  await page.getByRole('button', { name: 'Start puzzle' }).click(slowly)
+  await expect(page.getByTestId('board')).toBeVisible(slowly)
 })
 
 test('every icon the page and manifest name exists, at the size they say', async ({ page }) => {

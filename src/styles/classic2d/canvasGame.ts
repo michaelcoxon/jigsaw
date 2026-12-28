@@ -1,6 +1,7 @@
 import type { Game, GameOptions, Rect, Vec } from '../../core/contracts'
 import { Assembly, type Group } from '../../core/assembly'
 import { deriveRng } from '../../core/rng'
+import type { FlatCut } from './flat'
 import { nearby, ringScatter } from './ringScatter'
 import { createSprite, paintSprite, toPath2D } from './sprites'
 
@@ -18,7 +19,7 @@ interface Drag {
 }
 
 /** Classic flat jigsaw on a 2D canvas, with mouse, pen and touch input. */
-export function createCanvasGame({ host, image, cut, seed, snapshot, options: initialOptions, events }: GameOptions): Game {
+export function createCanvasGame(image: ImageBitmap, cut: FlatCut, { host, seed, snapshot, options: initialOptions, events }: GameOptions): Game {
   const canvas = document.createElement('canvas')
   canvas.className = 'absolute inset-0 size-full touch-none select-none'
   canvas.dataset.testid = 'board'
@@ -43,7 +44,7 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, options: in
 
   let size = { width: host.clientWidth || 1, height: host.clientHeight || 1 }
   const assembly: Assembly<Vec> =
-    (snapshot && Assembly.restore<Vec>(cut.pieces, nearby, snapshot)) ||
+    (snapshot && Assembly.restore(cut.pieces, nearby, snapshot)) ||
     Assembly.fromPoses(
       cut.pieces,
       nearby,

@@ -1,4 +1,4 @@
-import type { GameSnapshot, JoinRule, PieceDef } from './contracts'
+import type { GameSnapshot, JoinRule, PieceLinks } from './contracts'
 
 export interface Group<Pose> {
   id: number
@@ -7,22 +7,22 @@ export interface Group<Pose> {
 }
 
 /** Which pieces are joined and where each joined group sits. Knows nothing about drawing. */
-export class Assembly<Pose> {
+export class Assembly<Pose, Piece extends PieceLinks = PieceLinks> {
   /** Back to front. */
   private order: Group<Pose>[]
   private groupOf: Group<Pose>[] = []
 
-  private pieces: readonly PieceDef[]
-  private rule: JoinRule<Pose>
+  private pieces: readonly Piece[]
+  private rule: JoinRule<Pose, Piece>
 
-  constructor(pieces: readonly PieceDef[], rule: JoinRule<Pose>, groups: Group<Pose>[]) {
+  constructor(pieces: readonly Piece[], rule: JoinRule<Pose, Piece>, groups: Group<Pose>[]) {
     this.pieces = pieces
     this.rule = rule
     this.order = groups
     for (const group of groups) for (const p of group.pieces) this.groupOf[p] = group
   }
 
-  static fromPoses<Pose>(pieces: readonly PieceDef[], rule: JoinRule<Pose>, poses: Pose[]) {
+  static fromPoses<Pose, Piece extends PieceLinks>(pieces: readonly Piece[], rule: JoinRule<Pose, Piece>, poses: Pose[]) {
     return new Assembly(
       pieces,
       rule,
@@ -31,11 +31,11 @@ export class Assembly<Pose> {
   }
 
   /** Returns null when the snapshot does not match this cut. */
-  static restore<Pose>(
-    pieces: readonly PieceDef[],
-    rule: JoinRule<Pose>,
+  static restore<Pose, Piece extends PieceLinks>(
+    pieces: readonly Piece[],
+    rule: JoinRule<Pose, Piece>,
     snapshot: GameSnapshot,
-  ): Assembly<Pose> | null {
+  ): Assembly<Pose, Piece> | null {
     const saved = snapshot.groups as { pose: Pose; pieces: number[] }[] | undefined
     if (snapshot.version !== 1 || !Array.isArray(saved)) return null
     const seen = new Set(saved.flatMap((g) => g.pieces))
@@ -97,7 +97,7 @@ export class Assembly<Pose> {
       for (const n of this.pieces[p].neighbours) {
         const other = this.groupOf[n]
         if (other === group || other.pieces.length <= (best?.pieces.length ?? 0)) continue
-        if (this.rule.fits(group.pose, other.pose, tolerance)) best = other
+        if (this.rule.fits(group.pose, other.pose, tolerance, [this.pieces[p], this.pieces[n]])) best = other
       }
     }
     return best

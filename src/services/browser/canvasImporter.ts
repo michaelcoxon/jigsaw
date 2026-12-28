@@ -1,5 +1,6 @@
 import { MAX_PICTURE_SIDE as MAX_SIDE } from '../../core/limits'
-import type { ImageImporter } from '../contracts'
+import { titleOf } from '../../core/titles'
+import type { SourceImporter } from '../contracts'
 
 const THUMB_SIDE = 128
 
@@ -22,13 +23,16 @@ function render(source: ImageBitmap, width: number, height: number, crop = false
 const thumbnailOf = (source: ImageBitmap) =>
   render(source, THUMB_SIDE, THUMB_SIDE, true).toDataURL('image/jpeg', 0.8)
 
-export const canvasImporter: ImageImporter = {
+export const canvasImporter: SourceImporter = {
+  // The browser decides what it can open.
+  accepts: () => true,
+
   async open(blob) {
     const source = await createImageBitmap(blob)
     const { width, height } = source
     const thumbnail = thumbnailOf(source)
     source.close()
-    return { blob, width, height, thumbnail }
+    return { blob, facts: { imageWidth: width, imageHeight: height }, thumbnail }
   },
 
   async import(file) {
@@ -48,11 +52,9 @@ export const canvasImporter: ImageImporter = {
     source.close()
     return {
       blob,
-      bitmap: await createImageBitmap(canvas),
-      width,
-      height,
+      facts: { imageWidth: width, imageHeight: height },
       thumbnail,
-      suggestedTitle: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Untitled',
+      suggestedTitle: titleOf(file.name),
     }
   },
 }

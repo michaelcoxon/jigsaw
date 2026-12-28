@@ -36,8 +36,13 @@ const unversioned = ({ version: _, ...rest }: PuzzleRecord) => rest
 async function libraryOf(...puzzles: PuzzleRecord[]) {
   const nothing = async () => {}
   const services = {
-    puzzles: { list: async () => puzzles, save: nothing, delete: nothing },
-    progress: { load: async () => null, save: nothing, delete: nothing },
+    sources: [
+      {
+        source: 'picture',
+        puzzles: { list: async () => puzzles, save: nothing, delete: nothing },
+        progress: { load: async () => null, save: nothing, delete: nothing },
+      },
+    ],
   } as unknown as Services
   const library = new PuzzleLibrary(services)
   await library.load()

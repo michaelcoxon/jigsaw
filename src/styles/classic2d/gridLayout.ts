@@ -1,8 +1,9 @@
-import type { Curve, CutLayout, PieceDef, PlanRequest, Vec } from '../../core/contracts'
+import type { Curve, CutPlan, Vec } from '../../core/contracts'
 import { boundsOf, concat, line, reverse, sample } from '../../core/curve'
 import { deriveRng } from '../../core/rng'
 import { varied } from '../../core/spread'
 import { collide, folds } from './collisions'
+import type { CutRequest, FlatCut, FlatPiece, PlanRequest } from './flat'
 
 /** An edge between two corners, which can be redrawn more calmly from the same random numbers. */
 interface Edge {
@@ -79,15 +80,13 @@ export function chooseGrid({ imageWidth, imageHeight, targetPieces }: PlanReques
   return { cols: best.cols, rows: best.rows }
 }
 
-export const gridLayout: CutLayout = {
-  id: 'grid',
-
-  plan(request) {
+export const gridLayout = {
+  plan(request: PlanRequest): CutPlan {
     const { cols, rows } = chooseGrid(request)
     return { pieceCount: cols * rows, label: `${cols} × ${rows}` }
   },
 
-  cut(request) {
+  cut(request: CutRequest): FlatCut {
     const { seed, shape, values, imageWidth, imageHeight } = request
     const { cols, rows } = chooseGrid(request)
     const cellAspect = imageWidth / cols / (imageHeight / rows)
@@ -140,7 +139,7 @@ export const gridLayout: CutLayout = {
       )
     }
 
-    const pieces: PieceDef[] = []
+    const pieces: FlatPiece[] = []
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
         const id = y * cols + x

@@ -11,15 +11,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Architecture
 
-Client-side jigsaw app. Everything replaceable sits behind an interface, because other piece shapes, 3D styles and a back end are planned. Keep it that way: UI and core code import contracts, not implementations.
+Client-side jigsaw app for pictures and 3D models. Everything replaceable sits behind an interface, because other piece shapes, more styles and a back end are planned. Keep it that way: UI and core code import contracts, not implementations, and never check which style they have.
 
-- `src/core/contracts.ts`: puzzle interfaces (`EdgeShape`, `CutLayout`, `PuzzleStyle`, `Game`). `src/styles/classic2d` implements them; `src/styles/registry.ts` lists styles.
+- `src/core/contracts.ts`: puzzle interfaces (`EdgeShape`, `PuzzleStyle`, `OpenSource`, `Cut`, `Game`). `src/styles/classic2d` and `src/styles/shell3d` implement them; `src/styles/registry.ts` lists styles.
 - `src/services/contracts.ts`: storage, image import and sound interfaces, all storage async. `src/services/browser` implements them; `src/services/index.ts` is the only place that picks implementations.
+- `src/styles/shell3d`: `loadModel` reads a `.glb`, `skin` wraps a smooth sheet round it, `layout` divides the sheet into pieces, `slice` cuts the model, `modelGame` is the table and the air above it.
 - `src/app/library.ts`: rules for puzzles and tries; writes through to storage.
 - `src/ui`: React. `PlayScreen` is keyed by try id, so each try gets a fresh game and stopwatch.
 
 ## Gotchas
 
+- 3D puzzles are a draft that has not been released: the `jigsaw3d` database, `.jigsaw3d` files and the 3D cut may still change without a migration. From the first release, every rule about stored formats and saved cuts applies to them too, and `savedCuts.spec.ts` needs 3D samples.
+- 3D code loads only when first used. Import it through `loadEngine`, never directly from code that runs at the start. Lazy chunks are named `lazy-*`, which `vite.config.ts` uses to keep them out of the precache and store them on first use.
+- Models come from strangers: `loadModel.ts` must refuse files that name outside addresses before Three.js sees them.
 - Saved puzzles store a `PuzzleDefinition` (seed, settings and picture size), not outlines, so existing definitions must keep cutting the same pieces. Extend shapes by adding settings: never change a setting's unit, only its range, and give each new one a `whenMissing` that returns what the shape did before. Take new random draws after the existing ones. `tests/unit/savedCuts.spec.ts` guards this; fix the code, not its hashes.
 - The "Shape variance" slider only sets other values, listed in `EdgeShape.variance`; it isn't stored itself.
 - The hidden `spread` value (`src/core/spread.ts`) gives every edge and corner its own version of each setting. It is saved with the puzzle, because it changes the pieces. The "Variance within a puzzle" trial sets it for new puzzles.
@@ -66,7 +70,7 @@ Playwright is the only test runner, for unit tests as well as end-to-end tests. 
 
 Every run, including unit-only, starts the dev server on port 5199 or reuses whatever is already listening there. If results look stale, check for a leftover server on that port.
 
-The board is a canvas, so e2e tests find pieces through `window.__jigsaw` (dev builds only) and drag them with real mouse input. Reuse the `start`, `joinTo` and `solve` helpers in `tests/e2e/jigsaw.spec.ts`.
+The board is a canvas, so e2e tests find pieces through `window.__jigsaw` (dev builds only) and drag them with real mouse input. Reuse the `start`, `joinTo` and `solve` helpers in `tests/e2e/jigsaw.spec.ts`. 3D puzzles have their own hook and helpers in `tests/e2e/shell3d.spec.ts`, and `tests/helpers/ball.ts` makes models, so no model files are needed.
 
 Vite refuses a second dev server for the same project. The test server gets around this with `--bypass-lock` and its own cache folder (`E2E=1`), so tests can run while the user's `npm run dev` is open. Don't stop the user's server.
 

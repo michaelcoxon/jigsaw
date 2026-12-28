@@ -1,5 +1,6 @@
-import type { Curve, Cut, PlayOptions, PreviewOptions, Rect, Vec } from '../../core/contracts'
+import type { Curve, PlayOptions, Rect, Vec } from '../../core/contracts'
 import { boundsOf } from '../../core/curve'
+import type { FlatCut, FlatPreviewOptions } from './flat'
 
 /** A piece as the renderer needs it: its path and where that path lies. */
 export interface Shape {
@@ -109,7 +110,7 @@ export interface SpriteLook extends Pick<PlayOptions, 'seams' | 'bevel'> {
   joined: readonly Shape[]
 }
 
-export function createSprite({ bounds }: Shape, cut: Cut) {
+export function createSprite({ bounds }: Shape, cut: FlatCut) {
   const density = SPRITE_EXTENT / Math.max(cut.width, cut.height)
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(bounds.width * density)
@@ -120,7 +121,7 @@ export function createSprite({ bounds }: Shape, cut: Cut) {
 export function paintSprite(
   canvas: HTMLCanvasElement,
   piece: Shape,
-  cut: Cut,
+  cut: FlatCut,
   image: ImageBitmap,
   { joined, seams, bevel }: SpriteLook,
 ) {
@@ -182,7 +183,7 @@ function drawLooseRim(ctx: CanvasRenderingContext2D, path: Path2D, joined: reado
   ctx.restore()
 }
 
-export function drawPreview({ canvas, image, cut, mode, bevel }: PreviewOptions) {
+export function drawPreview({ canvas, image, cut, mode, bevel }: FlatPreviewOptions) {
   const ctx = canvas.getContext('2d')!
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -190,7 +191,7 @@ export function drawPreview({ canvas, image, cut, mode, bevel }: PreviewOptions)
   if (mode === 'whole') {
     const scale = canvas.width / cut.width
     ctx.scale(scale, canvas.height / cut.height)
-    if (image) ctx.drawImage(image, 0, 0, cut.width, cut.height)
+    ctx.drawImage(image, 0, 0, cut.width, cut.height)
     for (const [style, width] of [['rgba(0,0,0,0.5)', 4.5], ['rgba(255,255,255,0.85)', 2]] as const) {
       ctx.strokeStyle = style
       ctx.lineWidth = Math.min(width / scale, 5)
@@ -227,11 +228,7 @@ export function drawPreview({ canvas, image, cut, mode, bevel }: PreviewOptions)
     const path = toPath2D(piece.outline)
     ctx.save()
     ctx.clip(path)
-    if (image) ctx.drawImage(image, 0, 0, cut.width, cut.height)
-    else {
-      ctx.fillStyle = '#7f9c93'
-      ctx.fillRect(0, 0, cut.width, cut.height)
-    }
+    ctx.drawImage(image, 0, 0, cut.width, cut.height)
     drawBevel(ctx, { path, bounds: piece.bounds }, [], bevel, FULL)
     ctx.restore()
     ctx.restore()
