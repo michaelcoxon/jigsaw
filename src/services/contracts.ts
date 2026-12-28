@@ -46,7 +46,7 @@ export interface Background {
   texture: 'plain' | 'felt' | 'wood'
 }
 
-/** One picture and one cut. Once made, only its name, background and tries change. */
+/** One picture and one cut. Once made, only its name and tries change. */
 export interface PuzzleRecord {
   id: string
   title: string
@@ -57,7 +57,7 @@ export interface PuzzleRecord {
   /** Small data URL, so the list needs no extra requests. */
   thumbnail: string
   readonly definition: PuzzleDefinition
-  background: Background
+  readonly background: Background
   pieceCount: number
   layoutLabel: string
   /** Oldest first. The last one is the current try. */
@@ -84,6 +84,8 @@ export interface ProgressStore {
 }
 
 export interface Preferences extends PlayOptions {
+  /** The `spread` that new puzzles are cut with. See `core/spread.ts`. */
+  spread: number
   muted: boolean
   showReference: boolean
 }

@@ -87,3 +87,11 @@ test('a missing or unusable background becomes plain instead of refusing the puz
     expect((await readPuzzleFile(await write({}, 'Lake', look))).background).toEqual(plain)
   }
 })
+
+test('the variance travels with the puzzle, so a shared one has exactly the same pieces', async () => {
+  const shapeValues = { ...definition.shapeValues, spread: 0.35 }
+  const { definition: read } = await readPuzzleFile(await write({ shapeValues }))
+  const cut = (d: PuzzleDefinition) => classic2d.layout.cut({ ...d, shape: classic2d.shapes[0], values: d.shapeValues })
+  expect(cut(read)).toEqual(cut({ ...definition, shapeValues }))
+  expect(cut(read)).not.toEqual(cut(definition))
+})

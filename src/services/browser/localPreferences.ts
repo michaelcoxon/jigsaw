@@ -9,6 +9,7 @@ export const defaultPreferences: Preferences = {
   holes: 'top',
   seams: 'faint',
   bevel: 'soft',
+  spread: 0.14,
 }
 
 export const localPreferences: PreferencesStore = {

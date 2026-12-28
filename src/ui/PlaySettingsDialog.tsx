@@ -1,18 +1,11 @@
 import { useApp } from '../app/context'
-import type { PuzzleRecord } from '../services/contracts'
-import { backgroundStyle } from './background'
-import { BackgroundPicker } from './BackgroundPicker'
 import { Dialog, Segmented } from './kit'
 
-export function PlaySettingsDialog({ puzzle, onClose }: { puzzle: PuzzleRecord; onClose(): void }) {
-  const { library, preferences: { holes }, setPreferences } = useApp()
+export function PlaySettingsDialog({ onClose }: { onClose(): void }) {
+  const { preferences: { holes }, setPreferences } = useApp()
   return (
     <Dialog title="Play settings" onClose={onClose}>
-      <h3 className="font-medium">Background</h3>
-      <p className="mb-3 text-sm text-muted">Saved with this puzzle, and included when you export it.</p>
-      <div className="mb-5 h-24 rounded-xl" style={backgroundStyle(puzzle.background)} />
-      <BackgroundPicker value={puzzle.background} onChange={(b) => void library.setBackground(puzzle.id, b)} />
-      <h3 className="mt-6 mb-2 font-medium">Dragging from a hole</h3>
+      <h3 className="mb-2 font-medium">Dragging from a hole</h3>
       <Segmented
         label="Dragging from a hole"
         value={holes}

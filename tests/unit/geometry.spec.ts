@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { ShapeValues, Vec } from '../../src/core/contracts'
 import { sample, signedArea } from '../../src/core/curve'
+import { varied } from '../../src/core/spread'
 import { chooseGrid, gridLayout } from '../../src/styles/classic2d/gridLayout'
 import { knobEdge } from '../../src/styles/classic2d/knobEdge'
 
@@ -76,10 +77,11 @@ for (let part = 0; part < PARTS; part++) {
   test(`outlines never cross themselves, even at the extremes (${part + 1} of ${PARTS})`, () => {
     for (let i = part; i < extremes.length; i += PARTS) {
       const { values, pictures } = extremes[i]
-      for (const [seed, w, h, n] of pictures) {
-        for (const piece of cutWith(values, seed, n, w, h).pieces) {
+      for (const [turn, [seed, w, h, n]] of pictures.entries()) {
+        const spread = values.fitted ? turn : 0
+        for (const piece of cutWith({ ...values, spread }, seed, n, w, h).pieces) {
           if (crossesItself(sample(piece.outline, 8).slice(0, -1))) {
-            throw new Error(`Piece ${piece.id} crosses itself: ${JSON.stringify({ values, seed, w, h })}`)
+            throw new Error(`Piece ${piece.id} crosses itself: ${JSON.stringify({ values, spread, seed, w, h })}`)
           }
         }
       }
@@ -127,4 +129,32 @@ test('a piece can be held by its holes', () => {
   const cell = (cut.width * cut.height) / cut.pieces.length
   for (const p of cut.pieces) expect(Math.abs(signedArea(sample(p.grip)) / cell - 1)).toBeLessThan(0.06)
   for (const p of cutWith(knobEdge.presets.at(-1)!.values).pieces) expect(p.grip.segments.length).toBeGreaterThan(4)
+})
+
+test('every setting varies from edge to edge, by no more than the spread', () => {
+  const visible = knobEdge.params.filter((p) => !p.hidden)
+  const middle = Object.fromEntries(visible.map((p) => [p.key, (p.min + p.max) / 2]))
+  const edges = Array.from({ length: 400 }, (_, i) => varied({ ...middle, fitted: 1, spread: 0.2 }, knobEdge.params, 7, i))
+  for (const { key } of visible) {
+    const shares = edges.map((e) => e[key] / middle[key] - 1)
+    expect(Math.min(...shares), key).toBeGreaterThanOrEqual(-0.2 - 1e-9)
+    expect(Math.min(...shares), key).toBeLessThan(-0.18)
+    expect(Math.max(...shares), key).toBeLessThanOrEqual(0.2 + 1e-9)
+    expect(Math.max(...shares), key).toBeGreaterThan(0.18)
+    expect(Math.abs(shares.reduce((a, b) => a + b) / shares.length), key).toBeLessThan(0.03)
+  }
+  // Settings move independently: neck and size don't rise and fall together.
+  const pull = (key: string, e: ShapeValues) => (e[key] / middle[key] - 1) / 0.2
+  expect(Math.abs(edges.reduce((sum, e) => sum + pull('neck', e) * pull('size', e), 0) / edges.length)).toBeLessThan(0.06)
+  expect(edges.every((e) => e.fitted === 1 && e.spread === 0.2)).toBe(true)
+})
+
+test('the spread leaves settings at zero alone, and keeps the rest in range', () => {
+  const square = knobEdge.presets.find((p) => p.id === 'square')!.values
+  expect(cutWith({ ...square, spread: 1 })).toEqual(cutWith(square))
+  const highest = Object.fromEntries(knobEdge.params.map((p) => [p.key, p.max]))
+  for (let i = 0; i < 100; i++) {
+    const own = varied(highest, knobEdge.params, 3, i)
+    for (const { key, max } of knobEdge.params) expect(own[key]).toBeLessThanOrEqual(max)
+  }
 })

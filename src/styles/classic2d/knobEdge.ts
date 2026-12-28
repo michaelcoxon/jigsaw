@@ -1,4 +1,5 @@
 import type { Cubic, EdgeRequest, EdgeShape, ShapeValues, Vec } from '../../core/contracts'
+import { SPREAD } from '../../core/spread'
 
 const ARC_START = (35 * Math.PI) / 180
 const ARC_PARTS = 3
@@ -56,6 +57,7 @@ export const knobEdge: EdgeShape = {
     { key: 'curve', label: 'Edge curve', low: 'Straight', high: 'Wavy', min: 0, max: 1, step: 0.01 },
     { key: 'variation', label: 'Variation', low: 'Uniform', high: 'Irregular', min: 0, max: 1, step: 0.01 },
     { key: 'fitted', label: 'Fitted connectors', low: 'Off', high: 'On', min: 0, max: 1, step: 1, hidden: true, whenMissing: () => 0 },
+    { key: SPREAD, label: 'Variance within a puzzle', low: 'Alike', high: 'Varied', min: 0, max: 1, step: 0.01, hidden: true, whenMissing: () => 0 },
   ],
   presets: [
     {

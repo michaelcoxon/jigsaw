@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 const icons = {
   menu: 'M4 7h16M4 12h16M4 17h16',
@@ -17,6 +17,10 @@ const icons = {
   history: 'M5 20V11M12 20V5M19 20v-6',
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   down: 'M7 10l5 5 5-5',
+  more: 'M6 12h.01M12 12h.01M18 12h.01',
+  rename: 'M5 19l1-4L16 5l3 3L9 18zM14 7l3 3',
+  export: 'M12 14V4M8 7.5l4-4 4 4M5 13v6h14v-6',
+  delete: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5',
   import: 'M12 4v10M8 10.500l4 4 4-4M5 19h14',
   dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01',
 } as const
@@ -57,28 +61,57 @@ export const Button = ({ look = 'plain', className = '', ...rest }: ButtonProps 
   />
 )
 
-/** A main action, with related ones in a menu behind the arrow. */
-export function SplitButton({ menuLabel, items, className = '', ...main }: ButtonProps & {
-  menuLabel: string
-  items: readonly { icon: IconName; label: string; onSelect(): void }[]
-}) {
+export interface MenuItem {
+  icon: IconName
+  label: string
+  danger?: boolean
+  onSelect(): void
+}
+
+interface MenuProps {
+  label: string
+  items: readonly MenuItem[]
+  className?: string
+  /** Shown before the button that opens the menu. The menu then becomes as wide as both together. */
+  before?: ReactNode
+  opener(props: ButtonProps): ReactNode
+}
+
+/** A button with a menu. The menu lies above everything, so a scrolling list can't cut it off. */
+function Menu({ label, items, className = '', before, opener }: MenuProps) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const arrow = useRef<HTMLButtonElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
+  const wide = before !== undefined
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
-    menu.current!.querySelector('button')!.focus()
-    const onDown = (e: PointerEvent) => !root.current!.contains(e.target as Node) && setOpen(false)
+    const at = root.current!.getBoundingClientRect()
+    const list = menu.current!
+    list.showPopover()
+    if (wide) list.style.width = `${at.width}px`
+    list.style.left = `${Math.max(8, at.right - list.offsetWidth)}px`
+    const below = at.bottom + 4
+    list.style.top = `${below + list.offsetHeight > innerHeight ? Math.max(8, at.top - 4 - list.offsetHeight) : below}px`
+    list.querySelector('button')!.focus({ preventScroll: true })
+    const close = () => setOpen(false)
+    const onDown = (e: PointerEvent) => !root.current!.contains(e.target as Node) && close()
     addEventListener('pointerdown', onDown)
-    return () => removeEventListener('pointerdown', onDown)
-  }, [open])
+    // It doesn't move along with its button.
+    addEventListener('scroll', close, true)
+    addEventListener('resize', close)
+    return () => {
+      removeEventListener('pointerdown', onDown)
+      removeEventListener('scroll', close, true)
+      removeEventListener('resize', close)
+    }
+  }, [open, wide])
 
   return (
     <div
       ref={root}
-      className={`relative flex ${className}`}
+      className={`flex ${className}`}
       onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
       onKeyDown={(e) => {
         if (!open) return
@@ -86,7 +119,7 @@ export function SplitButton({ menuLabel, items, className = '', ...main }: Butto
           // Closes only the menu, not whatever it sits in.
           e.stopPropagation()
           setOpen(false)
-          arrow.current!.focus()
+          button.current!.focus()
         }
         const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
         if (step) {
@@ -97,20 +130,10 @@ export function SplitButton({ menuLabel, items, className = '', ...main }: Butto
         }
       }}
     >
-      <Button {...main} className="flex-1 !justify-start rounded-r-none" />
-      <Button
-        ref={arrow}
-        aria-label={menuLabel}
-        title={menuLabel}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="rounded-l-none border-l border-line !px-2.5"
-      >
-        <Icon name="down" />
-      </Button>
+      {before}
+      {opener({ ref: button, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(!open) })}
       {open && (
-        <div ref={menu} role="menu" aria-label={menuLabel} className="absolute inset-x-0 top-full z-10 mt-1 rounded-lg border border-line bg-raised p-1 shadow-lg">
+        <div ref={menu} popover="manual" role="menu" aria-label={label} className="fixed inset-auto m-0 min-w-44 rounded-lg border border-line bg-raised p-1 text-ink shadow-lg">
           {items.map((item) => (
             <button
               key={item.label}
@@ -120,7 +143,7 @@ export function SplitButton({ menuLabel, items, className = '', ...main }: Butto
                 setOpen(false)
                 item.onSelect()
               }}
-              className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left font-medium hover:bg-hover"
+              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left font-medium hover:bg-hover ${item.danger ? 'text-danger' : ''}`}
             >
               <Icon name={item.icon} />
               {item.label}
@@ -131,6 +154,26 @@ export function SplitButton({ menuLabel, items, className = '', ...main }: Butto
     </div>
   )
 }
+
+/** A main action, with related ones in a menu behind the arrow. */
+export const SplitButton = ({ menuLabel, items, className, ...main }: ButtonProps & { menuLabel: string; items: readonly MenuItem[] }) => (
+  <Menu
+    label={menuLabel}
+    items={items}
+    className={className}
+    before={<Button {...main} className="flex-1 !justify-start rounded-r-none" />}
+    opener={(props) => (
+      <Button {...props} aria-label={menuLabel} title={menuLabel} className="rounded-l-none border-l border-line !px-2.5">
+        <Icon name="down" />
+      </Button>
+    )}
+  />
+)
+
+/** The actions for one thing in a list. */
+export const ActionMenu = ({ label, items }: { label: string; items: readonly MenuItem[] }) => (
+  <Menu label={label} items={items} opener={(props) => <IconButton {...props} icon="more" label={label} />} />
+)
 
 /** A set of options where one is chosen. */
 export function Segmented<T extends string>({ label, value, options, onChange }: {

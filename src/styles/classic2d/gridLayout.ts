@@ -1,6 +1,7 @@
 import type { Curve, CutLayout, PieceDef, PlanRequest, Vec } from '../../core/contracts'
 import { boundsOf, concat, line, reverse, sample } from '../../core/curve'
 import { deriveRng } from '../../core/rng'
+import { varied } from '../../core/spread'
 import { collide, folds } from './collisions'
 
 /** An edge between two corners, which can be redrawn more calmly from the same random numbers. */
@@ -93,7 +94,9 @@ export const gridLayout: CutLayout = {
     const cw = PIECE_SIZE * Math.sqrt(cellAspect)
     const ch = PIECE_SIZE / Math.sqrt(cellAspect)
     const scale = Math.min(cw, ch)
-    const drift = shape.cornerDrift(values) * scale
+    const fitting = shape.needsFitting(values)
+    /** Only where collisions are checked, because no shared limit covers values that differ by edge. */
+    const own = (index: number) => (fitting ? varied(values, shape.params, seed, index) : values)
 
     let stream = 0
     const nextRng = () => deriveRng(seed, stream++)
@@ -102,6 +105,7 @@ export const gridLayout: CutLayout = {
     for (let y = 0; y <= rows; y++) {
       corners.push([])
       for (let x = 0; x <= cols; x++) {
+        const drift = shape.cornerDrift(own(stream)) * scale
         const rng = nextRng()
         const dx = (rng() * 2 - 1) * drift
         const dy = (rng() * 2 - 1) * drift
@@ -114,8 +118,9 @@ export const gridLayout: CutLayout = {
 
     const edge = (from: Vec, to: Vec, onBorder: boolean): Edge => {
       const index = stream++
+      const mine = own(index)
       const draw = (calm: number) =>
-        onBorder ? line(from, to) : shape.createEdge({ from, to, scale, rng: deriveRng(seed, index), values, calm })
+        onBorder ? line(from, to) : shape.createEdge({ from, to, scale, rng: deriveRng(seed, index), values: mine, calm })
       const curve = draw(0)
       return { draw, calm: 0, curve, points: pointsOf(curve), fixed: onBorder }
     }
@@ -126,7 +131,7 @@ export const gridLayout: CutLayout = {
       .slice(1)
       .map((row, y) => row.map((to, x) => edge(corners[y][x], to, x === 0 || x === cols)))
 
-    if (shape.needsFitting(values)) {
+    if (fitting) {
       const cells = Array.from({ length: rows * cols }, (_, id) => ({ x: id % cols, y: Math.floor(id / cols) }))
       settle(
         cells.map(({ x, y }) => [across[y][x], down[y][x + 1], across[y + 1][x], down[y][x]]),

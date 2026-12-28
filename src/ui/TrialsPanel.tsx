@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useApp } from '../app/context'
-import { IconButton, Segmented } from './kit'
+import { Button, IconButton, Segmented } from './kit'
 
 /** One A/B test: the switch, then what is compared, why, and how to decide. */
 const Trial = ({ title, children, note }: { title: string; children: ReactNode; note: ReactNode }) => (
@@ -16,23 +16,85 @@ const Trial = ({ title, children, note }: { title: string; children: ReactNode; 
 
 const Name = ({ children }: { children: ReactNode }) => <strong className="font-medium text-ink">{children}</strong>
 
-/**
- * Gameplay A/B tests, switchable while playing. When one is decided, remove its
- * Trial here, its preference, and the losing options in the puzzle style.
- */
-export function TrialsPanel({ onClose }: { onClose(): void }) {
-  const { preferences, setPreferences } = useApp()
+function SpreadTrial({ value, onChange, children }: { value: number; onChange(value: number): void; children?: ReactNode }) {
+  const percent = Math.round(value * 100)
+  return (
+    <Trial
+      title="Variance within a puzzle"
+      note={
+        <>
+          <p>
+            This decides how much pieces in one puzzle differ from each other. Every shape setting is a middle value,
+            and the seed moves each edge above or below it by up to this much.
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li><Name>0%</Name> gives every edge exactly the settings you chose, as before.</li>
+            <li><Name>20%</Name> turns a neck of 0.50 into anything from 0.40 to 0.60.</li>
+            <li><Name>100%</Name> goes from nothing to double, within each slider’s limits.</li>
+          </ul>
+          <p>A setting at zero stays at zero. Connectors that would collide are still toned down.</p>
+          <p>
+            Pick a preset, then drag slowly from 0%. Stop where no two pieces look alike but they still seem to come
+            from the same puzzle. Check it with both Classic and Random before you decide.
+          </p>
+        </>
+      }
+    >
+      <div className="flex items-center gap-3">
+        <input
+          type="range"
+          aria-label="Variance within a puzzle"
+          aria-valuetext={`Plus or minus ${percent}%`}
+          min={0}
+          max={100}
+          value={percent}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+        />
+        <output className="w-14 shrink-0 text-right tabular-nums">±{percent}%</output>
+      </div>
+      {children}
+    </Trial>
+  )
+}
+
+function Panel({ intro, className = '', onClose, children }: { intro: string; className?: string; onClose(): void; children: ReactNode }) {
   return (
     <aside
       aria-label="Tests"
-      className="absolute inset-x-0 bottom-0 z-10 h-1/2 overflow-y-auto border-t border-line bg-panel p-4 md:inset-y-0 md:right-0 md:left-auto md:h-auto md:w-80 md:border-t-0 md:border-l"
+      className={`absolute inset-x-0 bottom-0 z-10 h-1/2 overflow-y-auto border-t border-line bg-panel p-4 md:inset-y-0 md:right-0 md:left-auto md:h-auto md:w-80 md:border-t-0 md:border-l ${className}`}
     >
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Tests</h2>
         <IconButton icon="close" label="Close tests" onClick={onClose} className="-mr-2" />
       </div>
-      <p className="mb-5 text-sm text-muted">Keep playing while you switch. Changes show on the board straight away.</p>
+      <p className="mb-5 text-sm text-muted">{intro}</p>
+      {children}
+    </aside>
+  )
+}
 
+/** Tests that change how pieces are cut, so they belong where a puzzle is made. */
+export function SetupTrialsPanel({ spread, onSpread, onClose }: { spread: number; onSpread(value: number): void; onClose(): void }) {
+  return (
+    <Panel intro="The preview changes as you drag. New puzzles start with the last value you set." className="lg:w-88" onClose={onClose}>
+      <SpreadTrial value={spread} onChange={onSpread} />
+    </Panel>
+  )
+}
+
+/**
+ * Gameplay A/B tests, switchable while playing. When one is decided, remove its
+ * Trial here, its preference, and the losing options in the puzzle style.
+ */
+export function TrialsPanel({ spread, onTrySpread, onClose }: {
+  /** What this puzzle was cut with. */
+  spread: number
+  onTrySpread(): void
+  onClose(): void
+}) {
+  const { preferences, setPreferences } = useApp()
+  return (
+    <Panel intro="Keep playing while you switch. Seams and bevels change on the board straight away." onClose={onClose}>
       <Trial
         title="Seams between joined pieces"
         note={
@@ -93,6 +155,13 @@ export function TrialsPanel({ onClose }: { onClose(): void }) {
           onChange={(bevel) => setPreferences({ bevel })}
         />
       </Trial>
-    </aside>
+
+      <SpreadTrial value={preferences.spread} onChange={(value) => setPreferences({ spread: value })}>
+        <p className="mt-2 text-sm text-muted">
+          This puzzle was cut at ±{Math.round(spread * 100)}%, and its pieces never change. The slider is for new puzzles.
+        </p>
+        <Button className="mt-3 w-full" onClick={onTrySpread}>Try it on this picture</Button>
+      </SpreadTrial>
+    </Panel>
   )
 }

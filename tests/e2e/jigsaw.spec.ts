@@ -78,15 +78,28 @@ const list = (page: Page) => page.getByRole('navigation')
 /** Retries, because a list that is still sliding shut looks open for a moment. */
 const openMenu = (page: Page) =>
   expect(async () => {
+    const settled = () =>
+      page.locator('nav').evaluate(async (nav) => {
+        // Two frames, so that a slide which is about to begin has begun.
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+        await Promise.allSettled(nav.getAnimations().map((a) => a.finished))
+      })
+    await settled()
     if (!(await list(page).isVisible())) await page.getByRole('button', { name: 'Open menu' }).click({ timeout: 1000 })
-    await page.waitForTimeout(300)
+    await settled()
     await expect(list(page)).toBeVisible({ timeout: 1 })
   }).toPass()
 /** Picks a puzzle the way each device does: touch closes the list, a mouse leaves it open. */
 const pick = async (page: Page, name: RegExp) => {
-  const puzzle = list(page).getByRole('button', { name })
+  const puzzle = list(page).getByRole('button', { name }).and(page.locator(':not([aria-haspopup])'))
   if (test.info().project.name === 'mobile') await puzzle.tap()
   else await puzzle.click()
+}
+/** Chooses from the menu beside a puzzle, or beside the open one. */
+const act = async (page: Page, title: string | null, action: string) => {
+  const row = list(page).getByRole('listitem').filter({ has: page.locator('[aria-current]') })
+  await (title === null ? row.getByRole('button', { name: /^Actions for/ }) : list(page).getByRole('button', { name: `Actions for ${title}`, exact: true })).click()
+  await list(page).getByRole('menuitem', { name: action }).click()
 }
 
 test('uploads, plays to completion and records the time', async ({ page }) => {
@@ -183,7 +196,7 @@ test('new settings start from the old ones and make a separate puzzle that survi
   await expect(nav.getByRole('listitem')).toHaveCount(2)
   await pick(page, /evening lake/)
   await openMenu(page)
-  await nav.getByRole('button', { name: 'Delete' }).click()
+  await act(page, 'evening lake', 'Delete')
   await page.getByRole('dialog').getByRole('button', { name: 'Delete puzzle' }).click()
   await openMenu(page)
   await expect(nav.getByRole('listitem')).toHaveCount(1)
@@ -198,27 +211,34 @@ test('rejects files that are not images', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Start puzzle' })).toBeDisabled()
 })
 
-test('each puzzle keeps its own background', async ({ page }) => {
+test('each puzzle keeps the background it was made with', async ({ page }) => {
+  const colour = () => page.getByTestId('board').evaluate((b) => getComputedStyle(b.parentElement!.parentElement!).backgroundColor)
+  const navy = 'rgb(38, 56, 79)'
   await setUp(page, 4)
-  await page.getByRole('button', { name: 'Oak' }).click()
-  await page.getByRole('button', { name: 'Start puzzle' }).click()
-  await page.getByRole('button', { name: 'Play settings' }).click()
-  await expect(page.getByRole('button', { name: 'Oak' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Navy' }).click()
   await page.getByRole('button', { name: 'Wood' }).click()
-  await page.waitForTimeout(300)
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await expect(page.getByTestId('board')).toBeVisible()
+  expect(await colour()).toBe(navy)
+  await page.getByRole('button', { name: 'Play settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Play settings' })
+  await expect(dialog.getByRole('group', { name: 'Dragging from a hole' })).toBeVisible()
+  await expect(dialog.getByText('Background')).toHaveCount(0) // Puzzles are immutable.
 
   await setUp(page, 4)
   await page.getByLabel('Name').fill('second')
   await page.getByRole('button', { name: 'Start puzzle' }).click()
-  await page.getByRole('button', { name: 'Play settings' }).click()
-  await expect(page.getByRole('button', { name: 'Match theme' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('board')).toBeVisible()
+  expect(await colour()).not.toBe(navy)
   await page.reload()
   await openMenu(page)
   await pick(page, /evening lake/)
-  await page.getByRole('button', { name: 'Play settings' }).click()
+  await expect(page.getByTestId('board')).toBeVisible()
+  expect(await colour()).toBe(navy)
+
+  await page.getByRole('button', { name: 'Retry puzzle' }).click()
+  await page.getByRole('button', { name: /^New settings/ }).click()
   await expect(page.getByRole('button', { name: 'Navy' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: 'Wood' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('two fingers zoom the board', async ({ page, isMobile }) => {
@@ -289,7 +309,7 @@ test('the puzzle list stays open until you click away from it, and keeps its ord
   await page.mouse.move(900, 400)
   await page.waitForTimeout(800)
   await expect(list(page)).toBeVisible()
-  await list(page).getByRole('button', { name: 'Rename' }).click()
+  await act(page, null, 'Rename')
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await expect(list(page)).toBeVisible()
   await page.mouse.click(900, 400)
@@ -342,7 +362,7 @@ test('tests can be switched while playing, and explain themselves', async ({ pag
   await joinTo(page, 1, 0)
   await page.getByRole('button', { name: 'Tests', exact: true }).click()
   const panel = page.getByRole('complementary', { name: 'Tests' })
-  await expect(panel.getByText('What is this testing?')).toHaveCount(2)
+  await expect(panel.getByText('What is this testing?')).toHaveCount(3)
   const pixels = () => page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid=board]')!.toDataURL())
   const seen = new Set<string>()
   for (const [group, names] of [['Seams between joined pieces', ['Full', 'Faint', 'None']], ['Bevel strength', ['Sharp', 'Softer', 'Soft']]] as const) {
@@ -450,7 +470,6 @@ test('the menu beside New puzzle closes on Escape or a click elsewhere, and leav
   await expect(item).toBeHidden()
   await expect(arrow).toBeFocused()
   await arrow.click()
-  await list(page).getByRole('button', { name: 'Export' }).hover()
   await page.mouse.move(100, 500)
   await page.mouse.down()
   await page.mouse.up()
@@ -462,7 +481,7 @@ test('the menu beside New puzzle closes on Escape or a click elsewhere, and leav
 async function exported(page: Page) {
   await openMenu(page)
   const download = page.waitForEvent('download')
-  await list(page).getByRole('button', { name: 'Export' }).click()
+  await act(page, null, 'Export')
   const file = await download
   return { name: file.suggestedFilename(), mimeType: '', buffer: await readFile(await file.path()) }
 }
@@ -541,7 +560,8 @@ test('phones that can share files get the share menu', async ({ page, isMobile }
   })
   await start(page, 4)
   await openMenu(page)
-  await list(page).getByRole('button', { name: 'Export' }).tap()
+  await list(page).getByRole('button', { name: 'Actions for evening lake' }).tap()
+  await list(page).getByRole('menuitem', { name: 'Export' }).tap()
   await expect.poll(() => page.evaluate(() => (window as never as { shared?: string }).shared)).toBe('evening lake.jigsaw')
 })
 
@@ -569,11 +589,119 @@ test('the image prompt stays clear of the piece and the form', async ({ page }) 
   await page.goto('/')
   await page.getByRole('button', { name: 'Random', exact: true }).click()
   const box = async (text: string) => (await page.getByText(text, { exact: true }).boundingBox())!
-  const piece = (await page.locator('section svg').boundingBox())!
+  const piece = (await page.locator('section svg').first().boundingBox())!
   const title = await box('Choose an image')
   const hint = await box('or drop one here, or a .jigsaw file')
   const area = (await page.locator('section').boundingBox())!
   expect(title.y).toBeGreaterThanOrEqual(piece.y + piece.height)
   expect(piece.y).toBeGreaterThanOrEqual(area.y)
   expect(hint.y + hint.height).toBeLessThanOrEqual(area.y + area.height)
+})
+
+test('variance within a puzzle is tuned on the preview and stays with the puzzle', async ({ page }) => {
+  await setUp(page, 12)
+  const preview = page.getByTestId('preview-whole')
+  const pixels = () => preview.evaluate((c: HTMLCanvasElement) => c.toDataURL())
+  await page.getByRole('button', { name: 'Tests', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Tests' })
+  const slider = panel.getByLabel('Variance within a puzzle')
+  await expect(slider).toHaveValue('14')
+  await expect(panel).toContainText('What is this testing?')
+  const before = await pixels()
+  await slider.fill('60')
+  await expect(panel).toContainText('±60%')
+  await expect.poll(pixels).not.toBe(before)
+  await panel.getByRole('button', { name: 'Close tests' }).click()
+  await page.getByRole('button', { name: 'Random', exact: true }).click() // Presets keep it.
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await expect(page.getByTestId('board')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Tests', exact: true }).click()
+  await expect(panel).toContainText('This puzzle was cut at ±60%')
+  await slider.fill('10')
+  await expect(panel).toContainText('This puzzle was cut at ±60%')
+  await panel.getByRole('button', { name: 'Try it on this picture' }).click()
+  await expect(page.getByRole('heading', { name: 'Same image, new settings' })).toBeVisible()
+  await expect(slider).toHaveValue('10')
+  await expect(page.getByLabel('Seed', { exact: true })).toHaveValue('5')
+})
+
+test('finishing throws confetti once, without getting in the way', async ({ page }) => {
+  await start(page, 4)
+  const confetti = page.getByTestId('confetti')
+  await expect(confetti).toHaveCount(0)
+  await solve(page)
+  await expect(confetti).toBeVisible()
+  const colours = () =>
+    confetti.evaluate((c: HTMLCanvasElement) => c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data.some((v) => v > 0))
+  await expect.poll(colours).toBe(true)
+  await page.getByRole('button', { name: 'See the picture' }).click() // Clicks pass through it.
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(confetti).toHaveCount(0, { timeout: 10_000 })
+  await page.waitForTimeout(500)
+  await page.reload()
+  await openMenu(page)
+  await pick(page, /evening lake/)
+  await expect(progress(page)).toContainText('100%')
+  await expect(confetti).toHaveCount(0) // Only for finishing, not for looking again.
+})
+
+test('there is no confetti for players who prefer less motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await start(page, 4)
+  await solve(page)
+  await expect(page.getByRole('dialog', { name: 'Puzzle complete' })).toBeVisible()
+  await expect(page.getByTestId('confetti')).toHaveCount(0)
+})
+
+test('a solved puzzle can be retried from the list, but not one that is being played', async ({ page }) => {
+  await start(page, 4)
+  const heading = page.getByRole('heading', { level: 1 })
+  const dialog = page.getByRole('dialog', { name: 'Retry puzzle' })
+  const actions = async (title: string) => {
+    await openMenu(page)
+    await list(page).getByRole('button', { name: `Actions for ${title}`, exact: true }).click()
+    const labels = await list(page).getByRole('menuitem').allInnerTexts()
+    await page.keyboard.press('Escape')
+    return labels.map((l) => l.trim())
+  }
+  const usual = ['Rename', 'Export', 'Delete']
+  expect(await actions('evening lake')).toEqual(usual)
+  await page.keyboard.press('Escape')
+  await expect(list(page)).toBeHidden() // It would catch the drags.
+  await solve(page)
+  await page.getByRole('button', { name: 'See the picture' }).click()
+
+  // The open puzzle, once solved.
+  expect(await actions('evening lake')).toEqual(['Retry', ...usual])
+  await act(page, 'evening lake', 'Retry')
+  await dialog.getByRole('button', { name: /^Same pieces/ }).click()
+  await expect(progress(page)).toHaveText(/^0%/)
+  await expect(page.getByTestId('board')).toBeVisible()
+  await expect(list(page)).toBeHidden()
+  await joinTo(page, 1, 0)
+  await expect(progress(page)).toContainText('33%')
+  await page.waitForTimeout(800)
+  expect(await actions('evening lake')).toEqual(usual) // Being played again.
+  await page.keyboard.press('Escape')
+  await expect(list(page)).toBeHidden() // It would catch the drags.
+  await solve(page)
+  await page.getByRole('button', { name: 'See the picture' }).click()
+
+  // From another puzzle.
+  await setUp(page, 4)
+  await page.getByLabel('Name').fill('Other')
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await expect(heading).toHaveText('Other')
+  await openMenu(page)
+  await act(page, 'evening lake', 'Retry')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(heading).toHaveText('Other')
+  await act(page, 'evening lake', 'Retry')
+  await dialog.getByRole('button', { name: /^New pieces/ }).click()
+  await expect(heading).toHaveText('evening lake 2')
+  await openMenu(page)
+  await act(page, 'evening lake', 'Retry')
+  await dialog.getByRole('button', { name: /^New settings/ }).click()
+  await expect(page.getByRole('heading', { name: 'Same image, new settings' })).toBeVisible()
 })

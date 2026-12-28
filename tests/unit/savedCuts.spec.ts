@@ -26,6 +26,9 @@ const saved: readonly { values: ShapeValues; hash: string }[] = [
   // With swept edges, and leaning and mixed connectors.
   { values: { size: 0.65, neck: 0.5, oval: 0.4, position: 0.07, corner: 0.075, sweep: 0.075, lean: 9, mix: 0.4, curve: 0.15, variation: 0.5, fitted: 1 }, hash: '9d9d7fef34250108' },
   { values: { size: 0.82, neck: 0.35, oval: 0.65, position: 0.14, corner: 0.15, sweep: 0.15, lean: 18, mix: 0.8, curve: 0.3, variation: 1, fitted: 1 }, hash: '9bf5f484cc0006dd' },
+  // With every setting varying from edge to edge.
+  { values: { size: 0.65, neck: 0.5, oval: 0.4, position: 0.07, corner: 0.075, sweep: 0.075, lean: 9, mix: 0.4, curve: 0.15, variation: 0.5, fitted: 1, spread: 0.2 }, hash: 'c81b332903ece2c5' },
+  { values: { size: 0.82, neck: 0.35, oval: 0.65, position: 0.14, corner: 0.15, sweep: 0.15, lean: 18, mix: 0.8, curve: 0.3, variation: 1, fitted: 1, spread: 1 }, hash: 'ce05cd3c0f31e8de' },
 ]
 
 for (const [i, { values, hash }] of saved.entries()) {

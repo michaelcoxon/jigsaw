@@ -19,9 +19,6 @@ The storage interfaces in `src/services/contracts.ts` are ready for it. Revisit 
 The interfaces in `src/core/contracts.ts` allow for both. The new game screen needs a picker once there is more than one
 style or shape.
 
-## Decide the running trials
+## Decide the running A/B tests
 
-Each ends by keeping one option and removing the others, along with the explanation on screen.
-
-- **Seams between joined pieces:** full, faint or none (Tests panel)
-- **Bevel strength:** sharp, soft or softer (Tests panel)
+See `ABTESTS.md`. Review the variance test before going to production.

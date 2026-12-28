@@ -42,7 +42,7 @@ export interface ShapeParam {
   min: number
   max: number
   step: number
-  /** Not a choice for the player: marks which behaviour a puzzle was made with. */
+  /** Not on the settings form: marks which behaviour a puzzle was made with, or is still being tested. */
   hidden?: true
   /**
    * For values added after puzzles had already been saved: what the shape did before

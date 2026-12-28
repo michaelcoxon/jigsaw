@@ -24,6 +24,12 @@ export const NOT_SAVED = 'The puzzle couldn’t be saved. Storage may be full; d
 
 export const currentTry = (puzzle: PuzzleRecord) => puzzle.tries[puzzle.tries.length - 1]
 
+/** Whether the list offers a retry: only for a solved puzzle that isn't being played again already. */
+export function canReplay(puzzle: PuzzleRecord) {
+  const { status, startedAt } = currentTry(puzzle)
+  return puzzle.tries.some((t) => t.status === 'completed') && !(status === 'active' && startedAt !== null)
+}
+
 /** The puzzles, their tries, and the rules for changing them. Holds a copy in memory and writes through. */
 export class PuzzleLibrary {
   private state: LibraryState = { status: 'loading', puzzles: [], saveError: null }
@@ -149,11 +155,6 @@ export class PuzzleLibrary {
   async rename(id: string, title: string) {
     const puzzle = this.find(id)
     if (puzzle && title.trim()) await this.write({ ...puzzle, title: title.trim() })
-  }
-
-  async setBackground(id: string, background: Background) {
-    const puzzle = this.find(id)
-    if (puzzle) await this.write({ ...puzzle, background })
   }
 
   async delete(id: string) {

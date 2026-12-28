@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { currentTry, PuzzleLibrary } from '../../src/app/library'
+import { canReplay, currentTry, PuzzleLibrary } from '../../src/app/library'
 import type { PuzzleRecord, Services } from '../../src/services/contracts'
 import { upgradePuzzles } from '../../src/services/upgrade'
 import { classic2d } from '../../src/styles/classic2d'
@@ -106,9 +106,18 @@ test('puzzles from before backgrounds take over the old shared one, and new piec
   const { background: _, ...before } = puzzle('Lake', 1)
   const [upgraded] = upgradePuzzles([before], oak)
   expect(upgraded).toEqual({ ...puzzle('Lake', 1), background: oak })
-  const library = await libraryOf(upgraded, puzzle('Other', 2))
+  const library = await libraryOf(upgraded)
   expect((await library.recut(upgraded)).background).toEqual(oak)
-  await library.setBackground('Lake', plain)
-  expect(library.find('Lake')).toEqual(puzzle('Lake', 1))
-  expect(library.getState().puzzles.at(-1)!.id).toBe('Lake') // Not played, so it doesn't move up.
+})
+
+test('the list offers a retry only for solved puzzles that are not being played', () => {
+  const at = (status: 'active' | 'unfinished' | 'completed', startedAt: number | null = 1) =>
+    ({ id: status, status, startedAt, finishedAt: null, elapsedMs: 0, progress: 0 })
+  const offers = (...tries: PuzzleRecord['tries']) => canReplay({ ...puzzle('a', 1), tries })
+  expect(offers(at('completed'))).toBe(true)
+  expect(offers(at('completed'), at('active', null))).toBe(true) // A new try that was never begun.
+  expect(offers(at('completed'), at('active'))).toBe(false)
+  expect(offers(at('active', null))).toBe(false)
+  expect(offers(at('active'))).toBe(false)
+  expect(offers(at('unfinished'), at('active', null))).toBe(false)
 })

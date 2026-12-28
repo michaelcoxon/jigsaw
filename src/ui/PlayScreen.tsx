@@ -3,10 +3,12 @@ import { useApp } from '../app/context'
 import { currentTry, NOT_SAVED } from '../app/library'
 import { Stopwatch } from '../app/stopwatch'
 import type { Game, PlayOptions } from '../core/contracts'
+import { SPREAD } from '../core/spread'
 import { bestTry, formatTime } from '../core/tries'
 import type { PuzzleRecord, TryRecord } from '../services/contracts'
 import { resolveStyle } from '../styles/registry'
 import { backgroundStyle } from './background'
+import { Confetti } from './Confetti'
 import { HistoryDialog } from './History'
 import { Button, Dialog, Icon, IconButton } from './kit'
 import { PlaySettingsDialog } from './PlaySettingsDialog'
@@ -22,7 +24,8 @@ interface Props {
   onTrials(open: boolean): void
   onMenu(): void
   onOpen(id: string): void
-  onNewSettings(puzzle: PuzzleRecord): void
+  /** With a `spread`, the form starts with that instead of the puzzle's own. */
+  onNewSettings(puzzle: PuzzleRecord, spread?: number): void
 }
 
 /** Mount with the try's id as key: each try gets a fresh game and stopwatch. */
@@ -48,6 +51,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
   const [elapsed, setElapsed] = useState(initial.attempt.elapsedMs)
   const [bigReference, setBigReference] = useState(false)
   const [dialog, setDialog] = useState<'retry' | 'tries' | 'settings' | 'won' | 'failed' | null>(null)
+  const [celebrating, setCelebrating] = useState(false)
   const complete = current.status === 'completed'
 
   useEffect(() => {
@@ -124,6 +128,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
             void persist({ status: 'completed', finishedAt: Date.now(), progress: 1 })
             if (!muted.current) services.sound.complete()
             setDialog('won')
+            setCelebrating(true)
           },
         },
       })
@@ -259,11 +264,17 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
             </div>
           </div>
         )}
-        {trialsOpen && <TrialsPanel onClose={() => onTrials(false)} />}
+        {trialsOpen && (
+          <TrialsPanel
+            spread={puzzle.definition.shapeValues[SPREAD] ?? 0}
+            onTrySpread={() => onNewSettings(puzzle, preferences.spread)}
+            onClose={() => onTrials(false)}
+          />
+        )}
       </div>
 
       {dialog === 'tries' && <HistoryDialog puzzle={puzzle} onClose={() => setDialog(null)} />}
-      {dialog === 'settings' && <PlaySettingsDialog puzzle={puzzle} onClose={() => setDialog(null)} />}
+      {dialog === 'settings' && <PlaySettingsDialog onClose={() => setDialog(null)} />}
       {dialog === 'retry' && (
         <RetryDialog
           unfinished={started && !complete}
@@ -295,6 +306,8 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
           </div>
         </Dialog>
       )}
+      {/* After the dialogs, so that it opens on top of them. */}
+      {celebrating && <Confetti onDone={() => setCelebrating(false)} />}
     </div>
   )
 }
