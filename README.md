@@ -9,6 +9,11 @@ npm test           # unit and browser tests (first run: npx playwright install c
 npm run build      # typecheck and build to dist/
 ```
 
+## Deploying
+
+Every push to `main` builds the app and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To turn this on, set
+**Settings > Pages > Source** to **GitHub Actions** in the repository, once.
+
 ## Where things plug in
 
 The UI depends on two contract files, never on concrete implementations.
