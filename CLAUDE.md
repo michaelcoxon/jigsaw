@@ -30,6 +30,8 @@ Client-side jigsaw app. Everything replaceable sits behind an interface, because
   - Preferences: `migrations` in `localPreferences.ts`. `.jigsaw` files: `migrations` in `src/app/puzzleFile.ts`. Both use `src/core/versions.ts`, and data without a version is version 1.
   - A `PuzzleDefinition` is in both the database and `.jigsaw` files, so changing it needs a migration in each.
   - The `firstRelease` and `FIRST_FILE` test data copies what the first release saved. Never change it; add new samples beside it.
+- The app is an installable PWA, set up in `vite.config.ts`. The service worker exists only in builds, so check changes to it with `npm run build` and `npm run preview`, not `npm run dev`. A new version must keep taking over at once (`skipWaiting`, `clientsClaim`): the "Reload it to carry on" message relies on a reload fetching the new version. It must never reload the page itself, which would interrupt a game.
+- Every app icon (browser tab, manifest, iPhone home screen) is generated from `icon.svg` by `icon.ts`, in builds and on the dev server. To change the icon, replace that file; colours and sizes are in `icon.ts`. Never add icon files or links by hand: a new use of the icon goes in `icon.ts`, so it changes with the rest.
 - A puzzle is one picture, one cut and one background. Because it is immutable (see Rules), an export always recreates it exactly.
 - `src/app/puzzleFile.ts` reads and writes `.jigsaw` files: a JPEG with the definition in an APP15 block. Files come from strangers, so validate every value. Refuse unknown settings instead of skipping them, because skipping one cuts different pieces.
 - Trials live in `TrialsPanel.tsx`. Gameplay ones can be switched while playing; ones that change the cut are tuned on the new puzzle screen. Keep every option until the user picks one. `ABTESTS.md` logs each running test, its default and its status: update it whenever one is added, changed or decided.
@@ -43,7 +45,7 @@ Client-side jigsaw app. Everything replaceable sits behind an interface, because
 - `npm run build`: typecheck, then build to `dist/`
 - `npm run typecheck`: typecheck only (covers `src`, `tests` and the root config files)
 - `npm test`: all Playwright projects
-- `npx playwright test --project=unit`: one project (`unit`, `desktop` or `mobile`)
+- `npx playwright test --project=unit`: one project (`unit`, `desktop`, `mobile` or `pwa`)
 - `npx playwright test tests/unit/foo.spec.ts -g "name"`: a single file or test
 
 There is no linter or formatter configured.
@@ -56,10 +58,11 @@ React 19, TypeScript, Vite and Tailwind CSS v4. Tailwind runs through `@tailwind
 
 ## Tests
 
-Playwright is the only test runner, for unit tests as well as end-to-end tests. The file's location decides how it runs, and a spec outside these two folders is silently not matched by any project:
+Playwright is the only test runner, for unit tests as well as end-to-end tests. The file's location decides how it runs, and a spec outside these folders is silently not matched by any project:
 
 - `tests/unit/**/*.spec.ts`: the `unit` project, for logic that needs no browser page
 - `tests/e2e/**/*.spec.ts`: runs twice, as `desktop` (Desktop Chrome) and `mobile` (Pixel 7), so e2e tests must work with both viewports and with touch
+- `tests/pwa/**/*.spec.ts`: the `pwa` project, for offline use, updates and icons. It builds the app twice, as an old and a new version, and serves those itself, because the dev server has no service worker
 
 Every run, including unit-only, starts the dev server on port 5199 or reuses whatever is already listening there. If results look stale, check for a leftover server on that port.
 

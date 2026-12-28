@@ -10,6 +10,7 @@ export default defineConfig({
     { name: 'unit', testMatch: /unit\/.*\.spec\.ts/ },
     { name: 'desktop', testMatch: /e2e\/.*\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'mobile', testMatch: /e2e\/.*\.spec\.ts/, use: { ...devices['Pixel 7'] } },
+    { name: 'pwa', testMatch: /pwa\/.*\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
     command: `npm run dev -- --port ${PORT} --strictPort --bypass-lock`,

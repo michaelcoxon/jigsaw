@@ -50,6 +50,8 @@ export const IconButton = ({ icon, label, className = '', ...rest }: ButtonProps
 const looks = {
   primary: 'bg-accent text-on-accent hover:brightness-110',
   plain: 'bg-hover text-ink hover:brightness-95',
+  /** Stands out from the page without the accent colour. Give it an edge and a shadow. */
+  raised: 'bg-raised text-ink hover:bg-hover',
   danger: 'text-danger hover:bg-hover',
 }
 
@@ -156,14 +158,14 @@ function Menu({ label, items, className = '', before, opener }: MenuProps) {
 }
 
 /** A main action, with related ones in a menu behind the arrow. */
-export const SplitButton = ({ menuLabel, items, className, ...main }: ButtonProps & { menuLabel: string; items: readonly MenuItem[] }) => (
+export const SplitButton = ({ menuLabel, items, className = '', ...main }: ButtonProps & { menuLabel: string; items: readonly MenuItem[] }) => (
   <Menu
     label={menuLabel}
     items={items}
-    className={className}
-    before={<Button {...main} className="flex-1 !justify-start rounded-r-none" />}
+    className={`rounded-lg shadow-md ring-1 ring-line dark:shadow-black/50 ${className}`}
+    before={<Button {...main} look="raised" className="flex-1 !justify-start rounded-r-none" />}
     opener={(props) => (
-      <Button {...props} aria-label={menuLabel} title={menuLabel} className="rounded-l-none border-l border-line !px-2.5">
+      <Button {...props} look="raised" aria-label={menuLabel} title={menuLabel} className="rounded-l-none border-l border-line !px-2.5">
         <Icon name="down" />
       </Button>
     )}

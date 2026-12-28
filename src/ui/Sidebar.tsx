@@ -22,13 +22,22 @@ interface Props {
   onDeleted(id: string): void
 }
 
-/** The thumbnail is cut to the shape of a jigsaw piece. */
-const PieceThumb = ({ src }: { src: string }) => (
+const SQUIRCLE = 'M24 0C42 0 48 6 48 24S42 48 24 48 0 42 0 24 6 0 24 0z'
+
+/** The thumbnail is cut to a squircle. CSS has `corner-shape` for this, but not in every browser yet. */
+const PuzzleThumb = ({ src }: { src: string }) => (
   <svg viewBox="0 0 48 48" className="size-12 shrink-0" aria-hidden>
-    <clipPath id="piece-thumb">
-      <path d="M3 13h12c3 0 2-2 1-4a5.5 5.5 0 1 1 10 0c-1 2-2 4 1 4h9v9c0 3 2 2 4 1a5.5 5.5 0 1 1 0 10c-2-1-4-2-4 1v12H3z" />
+    <clipPath id="puzzle-thumb">
+      <path d={SQUIRCLE} />
     </clipPath>
-    <image href={src} width="48" height="48" clipPath="url(#piece-thumb)" preserveAspectRatio="xMidYMid slice" />
+    {/* Clipped once, together: blending over an edge that is already clipped leaves it jagged. */}
+    <g clipPath="url(#puzzle-thumb)">
+      <image href={src} width="48" height="48" preserveAspectRatio="xMidYMid slice" />
+      {/* A bright rim in the picture's own colours, then a faint line that keeps the edge smooth where the rim
+          matches the page. The outer half of each is clipped away. */}
+      <path d={SQUIRCLE} className="fill-none stroke-field/20 stroke-4 mix-blend-color-dodge" />
+      <path d={SQUIRCLE} className="fill-none stroke-ink/20 stroke-2" />
+    </g>
   </svg>
 )
 
@@ -130,7 +139,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
             menuLabel="More ways to add a puzzle"
             items={[{ icon: 'import', label: 'Import puzzle', onSelect: () => picker.current!.click() }]}
           >
-            <Icon name="plus" />
+            <span className="text-accent"><Icon name="plus" /></span>
             New puzzle
           </SplitButton>
           {/* Outside the menu, which is gone by the time a file has been chosen. */}
@@ -164,7 +173,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
                 aria-current={p.id === activeId ? 'page' : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 text-left"
               >
-                <PieceThumb src={p.thumbnail} />
+                <PuzzleThumb src={p.thumbnail} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{p.title}</span>
                   <span className="block truncate text-sm text-muted">{summary(p)}</span>

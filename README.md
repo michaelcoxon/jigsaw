@@ -1,6 +1,6 @@
 # Jigsaw
 
-Turn your own images into jigsaw puzzles. Runs entirely in the browser: images, puzzles and progress stay on the device.
+Turn your own images into jigsaw puzzles. Runs entirely in the browser: images, puzzles and progress stay on the device. It can be installed as an app and works offline.
 
 ```
 npm install
@@ -13,6 +13,10 @@ npm run build      # typecheck and build to dist/
 
 Every push to `main` builds the app and publishes it to GitHub Pages (`.github/workflows/pages.yml`). To turn this on, set
 **Settings > Pages > Source** to **GitHub Actions** in the repository, once.
+
+## Changing the icon
+
+Replace `icon.svg`. Every other icon is generated from it when the app is built. Colours and sizes are in `icon.ts`.
 
 ## Where things plug in
 
