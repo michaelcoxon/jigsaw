@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Claude has no git write permissions. This covers only commits and syncing with a remote (push, pull and similar). Leave finished work uncommitted: the owner reviews it manually before committing.
 - Every A/B test explains itself on the screen or feature being tested: what is being compared, why, and how to decide. The `Trial` sections in `src/ui/TrialsPanel.tsx` are the example to follow.
 - Puzzles are immutable. Once made, only a puzzle's name and tries may change. Never add a control that alters its picture, pieces, settings or background: a change makes a new puzzle. Player preferences (such as sound or seams) belong to the player, not the puzzle.
+- The app is live, so players have saved data and `.jigsaw` files we can't reach. Never make a breaking change to a stored or exported format (IndexedDB, preferences, `.jigsaw` files) without a migration in the same change, and a test that opens data in the old format. Breaking includes renaming or removing a field, changing what a value means, and refusing values that used to be valid, such as by narrowing a setting's range. Only the owner can overrule this, explicitly and for that change.
 
 ## Architecture
 
@@ -23,7 +24,12 @@ Client-side jigsaw app. Everything replaceable sits behind an interface, because
 - The "Shape variance" slider only sets other values, listed in `EdgeShape.variance`; it isn't stored itself.
 - The hidden `spread` value (`src/core/spread.ts`) gives every edge and corner its own version of each setting. It is saved with the puzzle, because it changes the pieces. The "Variance within a puzzle" trial sets it for new puzzles.
 - `settle` in `gridLayout.ts` stops connectors colliding inside a piece: it redraws the edges involved with a higher `calm`. Its order and thresholds, and how `knobEdge.ts` responds to `calm`, are part of every saved cut. Puzzles without the hidden `fitted` setting use the older shared limit in `reach`. After changing any of these, or a setting's range, run the "outlines never cross themselves" and saved-cut unit tests.
-- Stored puzzles from older versions pass through `src/services/upgrade.ts`. Extend it when `PuzzleRecord` changes shape.
+- Every stored format has a version, and a list of migrations that only ever grows: never edit or remove a released one.
+  - Database, and the records in it: `steps` in `src/services/browser/indexedDb.ts`. Adding a step raises the database version. `src/services/upgrade.ts` is part of step 2, so it is frozen too.
+  - Database upgrades are one-way. Never roll the site back past one: players who have already upgraded couldn't open their puzzles until a newer version is live again. Fix problems with a new release instead. The same applies to a local copy when checking out an older commit.
+  - Preferences: `migrations` in `localPreferences.ts`. `.jigsaw` files: `migrations` in `src/app/puzzleFile.ts`. Both use `src/core/versions.ts`, and data without a version is version 1.
+  - A `PuzzleDefinition` is in both the database and `.jigsaw` files, so changing it needs a migration in each.
+  - The `firstRelease` and `FIRST_FILE` test data copies what the first release saved. Never change it; add new samples beside it.
 - A puzzle is one picture, one cut and one background. Because it is immutable (see Rules), an export always recreates it exactly.
 - `src/app/puzzleFile.ts` reads and writes `.jigsaw` files: a JPEG with the definition in an APP15 block. Files come from strangers, so validate every value. Refuse unknown settings instead of skipping them, because skipping one cuts different pieces.
 - Trials live in `TrialsPanel.tsx`. Gameplay ones can be switched while playing; ones that change the cut are tuned on the new puzzle screen. Keep every option until the user picks one. `ABTESTS.md` logs each running test, its default and its status: update it whenever one is added, changed or decided.

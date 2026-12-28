@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
-import { currentTry, NOT_SAVED } from '../app/library'
+import { currentTry, notSaved } from '../app/library'
 import { Stopwatch } from '../app/stopwatch'
 import type { Game, PlayOptions } from '../core/contracts'
 import { SPREAD } from '../core/spread'
@@ -51,6 +51,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
   const [elapsed, setElapsed] = useState(initial.attempt.elapsedMs)
   const [bigReference, setBigReference] = useState(false)
   const [dialog, setDialog] = useState<'retry' | 'tries' | 'settings' | 'won' | 'failed' | null>(null)
+  const [notCreated, setNotCreated] = useState('')
   const [celebrating, setCelebrating] = useState(false)
   const complete = current.status === 'completed'
 
@@ -193,6 +194,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
       onOpen((await library.recut(puzzle)).id)
     } catch (error) {
       console.error(error)
+      setNotCreated(notSaved(error))
       setDialog('failed')
     }
   }
@@ -286,7 +288,7 @@ export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNew
       )}
       {dialog === 'failed' && (
         <Dialog title="Puzzle not created" onClose={() => setDialog(null)}>
-          <p className="text-muted">{NOT_SAVED}</p>
+          <p className="text-muted">{notCreated}</p>
         </Dialog>
       )}
       {dialog === 'won' && (

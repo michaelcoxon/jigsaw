@@ -49,6 +49,31 @@ test('settings an old puzzle never had stay missing, so its pieces stay the same
   expect((await readPuzzleFile(await write({ shapeValues }))).definition.shapeValues).toEqual(shapeValues)
 })
 
+/** A file with this exact JSON in its block, as another version of the app would write it. */
+const fileOf = (json: string) => {
+  const body = new TextEncoder().encode('jigsaw-puzzle\0' + json)
+  const length = body.length + 2
+  return new File([jpeg.slice(0, 11), new Uint8Array([0xff, 0xef, length >> 8, length & 255, ...body]), jpeg.slice(11)], 'a.jigsaw')
+}
+// Never change these: people have files like them.
+const FIRST_DEFINITION = '{"version":1,"styleId":"classic-2d","shapeId":"knob","shapeValues":{"size":0.65,"neck":0.5,"oval":0.4,"position":0.07,"corner":0.075,"sweep":0.075,"lean":9,"mix":0.4,"curve":0.15,"variation":0.5,"fitted":1,"spread":0.14},"targetPieces":60,"seed":42,"imageWidth":640,"imageHeight":480}'
+const FIRST_FILE = `"title":"Lake","definition":${FIRST_DEFINITION},"background":{"color":"#26384f","texture":"wood"}`
+
+test('files from before the format had a version still open, as do those from version 1', async () => {
+  for (const json of [`{${FIRST_FILE}}`, `{"format":1,${FIRST_FILE}}`]) {
+    const { image: picture, ...read } = await readPuzzleFile(fileOf(json))
+    expect(read).toEqual({ title: 'Lake', definition: JSON.parse(FIRST_DEFINITION), background })
+    expect(new Uint8Array(await picture.arrayBuffer())).toEqual(jpeg)
+  }
+})
+
+test('a file in a newer or impossible format is refused', async () => {
+  expect(await refusal(fileOf(`{"format":2,${FIRST_FILE}}`))).toContain('newer version')
+  for (const format of ['0', '1.5', '"1"', 'null']) {
+    expect(await refusal(fileOf(`{"format":${format},${FIRST_FILE}}`))).toContain('damaged')
+  }
+})
+
 test('files from a newer version are refused', async () => {
   for (const change of [{ version: 2 }, { shapeId: 'star' }, { styleId: '3d' }, { shapeValues: { ...definition.shapeValues, sparkle: 1 } }]) {
     expect(await refusal(await write(change))).toContain('newer version')

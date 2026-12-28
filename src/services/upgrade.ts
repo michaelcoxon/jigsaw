@@ -6,15 +6,15 @@ import type { Background, PuzzleRecord, PuzzleSettings, TryRecord } from './cont
 type OldTry = TryRecord & { seed?: number }
 
 /** Before that, settings and picture size weren't yet one definition. */
-type OldRecord = Omit<PuzzleRecord, 'definition' | 'background' | 'tries'> & { background?: Background; tries: OldTry[] } & (
+type OldRecord = Omit<PuzzleRecord, 'version' | 'definition' | 'background' | 'tries'> & { background?: Background; tries: OldTry[] } & (
     | Pick<PuzzleRecord, 'definition'>
     | { settings: PuzzleSettings; imageWidth: number; imageHeight: number }
   )
 
 export type StoredPuzzle = PuzzleRecord | OldRecord
 
-export const isCurrent = (stored: StoredPuzzle): stored is PuzzleRecord =>
-  'definition' in stored && 'background' in stored && stored.tries.every((t) => !('seed' in t))
+const isCurrent = (stored: StoredPuzzle): stored is PuzzleRecord =>
+  'version' in stored
 
 function withDefinition(stored: OldRecord) {
   if ('definition' in stored) return stored
@@ -23,7 +23,7 @@ function withDefinition(stored: OldRecord) {
 }
 
 /**
- * Brings stored puzzles up to date, giving each cut a puzzle of its own.
+ * Brings puzzles stored before records had a version to version 1, giving each cut a puzzle of its own.
  * Those without a background get the given one.
  * Splitting makes new ids, so the result must be stored before it is used.
  */
@@ -45,6 +45,7 @@ export function upgradePuzzles(all: readonly StoredPuzzle[], background: Backgro
       let title = puzzle.title
       if (seed !== main) titles.push((title = numberedTitle(puzzle.title, titles)))
       return {
+        version: 1,
         ...puzzle,
         background: puzzle.background ?? background,
         id: seed === main ? puzzle.id : crypto.randomUUID(),

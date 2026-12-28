@@ -3,6 +3,7 @@ import { plainBackground } from '../core/background'
 import { randomSeed } from '../core/rng'
 import { numberedTitle } from '../core/titles'
 import { newTry } from '../core/tries'
+import { BlockedUpgradeError, NewerVersionError } from '../core/versions'
 import type { Background, Picture, PuzzleDefinition, PuzzleRecord, PuzzleSettings, Services, TryRecord } from '../services/contracts'
 import { resolveStyle } from '../styles/registry'
 import { PuzzleFileError, readPuzzleFile, writePuzzleFile } from './puzzleFile'
@@ -11,6 +12,8 @@ export interface LibraryState {
   status: 'loading' | 'ready' | 'failed'
   /** Most recently played first. Opening or retrying a puzzle doesn't count as playing it. */
   puzzles: readonly PuzzleRecord[]
+  /** Set when the puzzles couldn't be loaded. */
+  loadError: string | null
   /** Set when the latest save failed. */
   saveError: string | null
 }
@@ -20,7 +23,14 @@ export type PuzzleImage =
   | { kind: 'existing'; from: PuzzleRecord }
 
 /** For the player, when a new puzzle can't be stored. */
-export const NOT_SAVED = 'The puzzle couldn’t be saved. Storage may be full; deleting old puzzles can help.'
+export const notSaved = (error: unknown) => outdated(error) ?? 'The puzzle couldn’t be saved. Storage may be full; deleting old puzzles can help.'
+
+/** For when tabs running different versions of the app get in each other's way. */
+function outdated(error: unknown) {
+  if (error instanceof NewerVersionError) return 'This page is running an older version of the app. Reload it to carry on.'
+  if (error instanceof BlockedUpgradeError) return 'An older version of the app is open in another tab. Close that tab, then reload this page.'
+  return null
+}
 
 export const currentTry = (puzzle: PuzzleRecord) => puzzle.tries[puzzle.tries.length - 1]
 
@@ -32,7 +42,7 @@ export function canReplay(puzzle: PuzzleRecord) {
 
 /** The puzzles, their tries, and the rules for changing them. Holds a copy in memory and writes through. */
 export class PuzzleLibrary {
-  private state: LibraryState = { status: 'loading', puzzles: [], saveError: null }
+  private state: LibraryState = { status: 'loading', puzzles: [], loadError: null, saveError: null }
   private listeners = new Set<() => void>()
   private services: Services
 
@@ -53,7 +63,8 @@ export class PuzzleLibrary {
       this.set({ status: 'ready', puzzles: puzzles.sort((a, b) => b.updatedAt - a.updatedAt) })
     } catch (error) {
       console.error(error)
-      this.set({ status: 'failed' })
+      const loadError = outdated(error) ?? 'Your saved puzzles couldn’t be opened. Check that this browser allows site storage, then reload.'
+      this.set({ status: 'failed', loadError })
     }
   }
 
@@ -81,6 +92,7 @@ export class PuzzleLibrary {
         : { imageId: source.from.imageId, thumbnail: source.from.thumbnail }
     const now = Date.now()
     const puzzle: PuzzleRecord = {
+      version: 1,
       id: crypto.randomUUID(),
       title: title.trim() || 'Untitled',
       createdAt: now,
@@ -182,7 +194,7 @@ export class PuzzleLibrary {
       if (this.state.saveError) this.set({ saveError: null })
     } catch (error) {
       console.error(error)
-      this.set({ saveError: 'Your latest changes couldn’t be saved. Storage may be full; deleting old puzzles can help.' })
+      this.set({ saveError: outdated(error) ?? 'Your latest changes couldn’t be saved. Storage may be full; deleting old puzzles can help.' })
     }
   }
 

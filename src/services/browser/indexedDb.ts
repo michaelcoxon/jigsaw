@@ -1,25 +1,61 @@
 import type { GameSnapshot } from '../../core/contracts'
+import { BlockedUpgradeError, NewerVersionError } from '../../core/versions'
 import type { ImageStore, ProgressStore, PuzzleRecord, PuzzleRepository } from '../contracts'
 import { earlierBackground } from './localPreferences'
-import { isCurrent, upgradePuzzles, type StoredPuzzle } from '../upgrade'
+import { upgradePuzzles, type StoredPuzzle } from '../upgrade'
 
 type StoreName = 'puzzles' | 'images' | 'progress'
+
+/**
+ * Each step takes the database, and every record in it, to the next version. A new player's database runs them all.
+ * Once released, a step must not be changed or removed, only followed by another.
+ * Snapshots already carry a version of their own.
+ */
+const steps: readonly ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
+  (db) => {
+    db.createObjectStore('puzzles', { keyPath: 'id' })
+    db.createObjectStore('images')
+    db.createObjectStore('progress')
+  },
+  // Gives every puzzle a version.
+  (_, tx) => {
+    const store = tx.objectStore('puzzles')
+    const request: IDBRequest<StoredPuzzle[]> = store.getAll()
+    request.onsuccess = () => {
+      for (const p of upgradePuzzles(request.result, earlierBackground())) store.put(p)
+    }
+  },
+]
 
 let connection: Promise<IDBDatabase> | null = null
 
 function connect(): Promise<IDBDatabase> {
   connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('jigsaw', 1)
-    request.onupgradeneeded = () => {
-      const db = request.result
-      db.createObjectStore('puzzles', { keyPath: 'id' })
-      db.createObjectStore('images')
-      db.createObjectStore('progress')
+    const request = indexedDB.open('jigsaw', steps.length)
+    request.onupgradeneeded = ({ oldVersion }) => {
+      for (const step of steps.slice(oldVersion)) step(request.result, request.transaction!)
     }
-    request.onsuccess = () => resolve(request.result)
+    let blocked = false
+    request.onblocked = () => {
+      blocked = true
+      connection = null
+      reject(new BlockedUpgradeError('An older version of the app is open in another tab'))
+    }
+    request.onsuccess = () => {
+      const db = request.result
+      // Nobody is waiting for this connection any more. The upgrade itself is done.
+      if (blocked) return db.close()
+      // A newer version of the app, in another tab, can't upgrade the database until this one lets go.
+      db.onversionchange = () => {
+        db.close()
+        connection = null
+      }
+      resolve(db)
+    }
     request.onerror = () => {
       connection = null
-      reject(request.error)
+      const { error } = request
+      reject(error?.name === 'VersionError' ? new NewerVersionError(error.message) : error)
     }
   })
   return connection
@@ -40,28 +76,8 @@ async function run<T>(
   })
 }
 
-/** Reads and rewrites in one transaction, so two open tabs can't both split the same puzzle. */
-async function upgradeStored(): Promise<PuzzleRecord[]> {
-  const db = await connect()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('puzzles', 'readwrite')
-    const store = tx.objectStore('puzzles')
-    let puzzles: PuzzleRecord[] = []
-    const request: IDBRequest<StoredPuzzle[]> = store.getAll()
-    request.onsuccess = () => {
-      puzzles = upgradePuzzles(request.result, earlierBackground())
-      for (const p of puzzles) store.put(p)
-    }
-    tx.oncomplete = () => resolve(puzzles)
-    tx.onerror = tx.onabort = () => reject(tx.error ?? request.error)
-  })
-}
-
 export const indexedDbPuzzles: PuzzleRepository = {
-  async list() {
-    const stored = await run<StoredPuzzle[]>('puzzles', 'readonly', (s) => s.getAll())
-    return stored.every(isCurrent) ? stored : upgradeStored()
-  },
+  list: () => run<PuzzleRecord[]>('puzzles', 'readonly', (s) => s.getAll()),
   save: async (puzzle) => void (await run('puzzles', 'readwrite', (s) => s.put(puzzle))),
   delete: (id) => run('puzzles', 'readwrite', (s) => s.delete(id)),
 }

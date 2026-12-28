@@ -413,31 +413,181 @@ test('seams and bevels never cover the middle of a joined piece', async ({ page 
   }
 })
 
+/** Everything in the saved puzzles, at whatever version the database is. */
+const readStored = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<{ version: number; puzzles: unknown[] }>((done, fail) => {
+        const open = indexedDB.open('jigsaw')
+        open.onerror = () => fail(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          db.transaction('puzzles').objectStore('puzzles').getAll().onsuccess = (e) => {
+            done({ version: db.version, puzzles: (e.target as IDBRequest).result })
+            db.close()
+          }
+        }
+      }),
+  )
+
+/**
+ * Replaces the database with one laid out as the first released version made it, holding these puzzles.
+ * Pictures and positions already there are kept. Call it on a page outside the app.
+ */
+const storeVersion1 = (page: Page, puzzles: unknown[], progress: Record<string, unknown> = {}, images: Record<string, string> = {}) =>
+  page.evaluate(
+    async ([puzzles, progress, images]) => {
+      const finished = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((done, fail) => {
+          request.onsuccess = () => done(request.result)
+          request.onerror = () => fail(request.error)
+        })
+      const kept: [string, IDBValidKey, unknown][] = Object.entries(progress).map(([k, v]) => ['progress', k, v])
+      for (const [k, url] of Object.entries(images)) kept.push(['images', k, await (await fetch(url)).blob()])
+      if ((await indexedDB.databases()).some((d) => d.name === 'jigsaw')) {
+        const before = await finished(indexedDB.open('jigsaw'))
+        for (const name of ['images', 'progress']) {
+          const store = before.transaction(name).objectStore(name)
+          const [keys, values] = await Promise.all([finished(store.getAllKeys()), finished(store.getAll())])
+          keys.forEach((k, i) => kept.push([name, k, values[i]]))
+        }
+        before.close()
+        await finished(indexedDB.deleteDatabase('jigsaw'))
+      }
+      const open = indexedDB.open('jigsaw', 1)
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore('puzzles', { keyPath: 'id' })
+        open.result.createObjectStore('images')
+        open.result.createObjectStore('progress')
+      }
+      const db = await finished(open)
+      const tx = db.transaction(['puzzles', 'images', 'progress'], 'readwrite')
+      for (const p of puzzles) tx.objectStore('puzzles').put(p)
+      for (const [name, k, v] of kept) tx.objectStore(name).put(v, k)
+      await new Promise<void>((done, fail) => {
+        tx.oncomplete = () => done()
+        tx.onerror = () => fail(tx.error)
+      })
+      db.close()
+    },
+    [puzzles, progress, images] as const,
+  )
+
+/** What the first released version stored. Never change these: players have data like it. */
+const firstRelease = {
+  puzzle: {
+    id: 'lake', title: 'Lake', createdAt: 1, updatedAt: 2, imageId: 'picture', thumbnail: '',
+    definition: {
+      version: 1, styleId: 'classic-2d', shapeId: 'knob',
+      shapeValues: { size: 0.65, neck: 0.5, oval: 0.4, position: 0.07, corner: 0.075, sweep: 0.075, lean: 9, mix: 0.4, curve: 0.15, variation: 0.5, fitted: 1, spread: 0.14 },
+      targetPieces: 4, seed: 5, imageWidth: 1200, imageHeight: 900,
+    },
+    background: { color: '#26384f', texture: 'wood' },
+    pieceCount: 4, layoutLabel: '2 × 2',
+    tries: [{ id: 'try', status: 'active', startedAt: 1, finishedAt: null, elapsedMs: 5000, progress: 1 / 3 }],
+  },
+  progress: {
+    version: 1,
+    groups: [
+      { pose: { x: 0, y: 0 }, pieces: [0, 1] },
+      { pose: { x: 1500, y: 0 }, pieces: [2] },
+      { pose: { x: 0, y: 1200 }, pieces: [3] },
+    ],
+  },
+  preferences: { muted: true, showReference: false, holes: 'top', seams: 'none', bevel: 'sharp', spread: 0.3 },
+}
+
+test('data from the first release gains versions, and is otherwise untouched', async ({ page }) => {
+  await page.goto('/') // The picture has to be drawn on an HTML page.
+  const image = `data:image/png;base64,${(await picture(page)).buffer.toString('base64')}`
+  await page.goto('/favicon.svg')
+  const { puzzle, progress: snapshot, preferences } = firstRelease
+  await storeVersion1(page, [puzzle], { try: snapshot }, { picture: image })
+  await page.evaluate((p) => localStorage.setItem('jigsaw.preferences', JSON.stringify(p)), preferences)
+
+  await page.goto('/')
+  await openMenu(page)
+  await pick(page, /33% joined/)
+  await expect(progress(page)).toContainText('33%')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('jigsaw.preferences')!))).toEqual({ ...preferences, version: 1 })
+  await expect(page.getByRole('button', { name: 'Turn sound on' })).toBeVisible()
+  await page.getByRole('button', { name: 'Resume puzzle' }).click()
+  // The pieces lie where they were left, rather than shuffled again.
+  const offsets = await page.evaluate(() => {
+    const h = (window as never as { __jigsaw: Hook }).__jigsaw
+    return [1, 2, 3].map((id) => {
+      const [p, q, s, t] = [h.point(id), h.point(0), h.solved(id), h.solved(0)]
+      return [(p.x - q.x) / h.zoom() - (s.x - t.x), (p.y - q.y) / h.zoom() - (s.y - t.y)].map((n) => Math.round(n) + 0)
+    })
+  })
+  expect(offsets).toEqual([[0, 0], [1500, 0], [0, 1200]])
+
+  const stored = await readStored(page)
+  expect(stored.version).toBeGreaterThan(1)
+  const [{ tries: _, ...kept }] = stored.puzzles as [typeof puzzle]
+  const { tries: __, ...before } = puzzle
+  expect(kept).toEqual({ ...before, version: 1 })
+})
+
+test('a tab left open on an older version gives way to a newer one, and asks to be reloaded', async ({ page, context }) => {
+  await start(page, 4)
+  const newer = await context.newPage()
+  await newer.goto('/favicon.svg')
+  await newer.evaluate(
+    () =>
+      new Promise<void>((done, fail) => {
+        const open = indexedDB.open('jigsaw', 1000)
+        open.onblocked = () => fail(new Error('The older tab is in the way'))
+        open.onsuccess = () => {
+          open.result.close()
+          done()
+        }
+      }),
+  )
+  await newer.close()
+  await joinTo(page, 1, 0)
+  await expect(page.getByRole('alert')).toContainText('Reload it to carry on')
+  await page.reload()
+  await openMenu(page)
+  await expect(list(page)).toContainText('Reload it to carry on')
+})
+
+test('a tab from before upgrades could be waited for is named as the problem, and nothing is lost', async ({ page, context }) => {
+  const old = await context.newPage()
+  await old.goto('/favicon.svg')
+  await storeVersion1(old, [firstRelease.puzzle])
+  await old.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const open = indexedDB.open('jigsaw', 1)
+        open.onsuccess = () => {
+          Object.assign(window, { held: open.result })
+          done()
+        }
+      }),
+  )
+  await page.goto('/')
+  await openMenu(page)
+  await expect(list(page)).toContainText('Close that tab, then reload')
+  await old.close()
+  await page.reload()
+  await openMenu(page)
+  await expect(list(page).getByRole('listitem')).toHaveCount(1)
+  await expect(list(page)).toContainText('Lake')
+})
+
 test('puzzles stored in older formats still open where they were left, one per cut', async ({ page }) => {
   await start(page, 4)
   await joinTo(page, 1, 0)
   await expect(progress(page)).toContainText('33%')
   await page.waitForTimeout(800)
   await page.goto('/favicon.svg') // Leaves the app, so it can't save over the change.
-  await page.evaluate(
-    () =>
-      new Promise<void>((done, fail) => {
-        const open = indexedDB.open('jigsaw', 1)
-        open.onsuccess = () => {
-          const tx = open.result.transaction('puzzles', 'readwrite')
-          const store = tx.objectStore('puzzles')
-          store.getAll().onsuccess = (e) => {
-            const { definition, tries, ...rest } = (e.target as IDBRequest).result[0]
-            const { version: _, imageWidth, imageHeight, ...settings } = definition
-            const current = { ...tries[0], seed: settings.seed }
-            const earlier = { ...current, id: 'earlier', seed: 77, status: 'completed' }
-            store.put({ ...rest, settings, imageWidth, imageHeight, tries: [earlier, current] })
-          }
-          tx.oncomplete = () => done()
-          tx.onerror = () => fail(tx.error)
-        }
-      }),
-  )
+  const stored = await readStored(page)
+  const { version: _, definition, tries, ...rest } = stored.puzzles[0] as Record<string, any>
+  const { version: __, imageWidth, imageHeight, ...settings } = definition
+  const current = { ...tries[0], seed: settings.seed }
+  const earlier = { ...current, id: 'earlier', seed: 77, status: 'completed' }
+  await storeVersion1(page, [{ ...rest, settings, imageWidth, imageHeight, tries: [earlier, current] }])
   await page.goto('/')
   await openMenu(page)
   await expect(list(page).getByRole('listitem')).toHaveCount(2)

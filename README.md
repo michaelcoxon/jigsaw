@@ -40,4 +40,4 @@ puzzle" (in the menu beside "New puzzle"), or dropping the file on the new game 
 **Storage and devices: `src/services/contracts.ts`**
 
 `PuzzleRepository`, `ImageStore`, `ProgressStore`, `PreferencesStore`, `ImageImporter`, `FileSender` and `SoundPlayer`. All storage is
-async and uses JSON records with UUIDs. To add a back end, implement these and swap them in `src/services/index.ts`.
+async and uses JSON records with UUIDs. Every stored format has a version and migrations from the older ones. To add a back end, implement these and swap them in `src/services/index.ts`.

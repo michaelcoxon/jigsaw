@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useApp } from '../app/context'
-import { NOT_SAVED } from '../app/library'
+import { notSaved } from '../app/library'
 import { isPuzzleFile, PuzzleFileError } from '../app/puzzleFile'
 import type { Cut, EdgeShape, PlayOptions, PuzzleStyle, ShapeParam, ShapeValues, ShapeVariance } from '../core/contracts'
 import { toSvgPath } from '../core/curve'
@@ -147,7 +147,7 @@ export function SetupScreen({ from, spread, trialsOpen, onTrials, onCreated }: P
     } catch (e) {
       const saving = isPuzzleFile(file.name) && !(e instanceof PuzzleFileError)
       if (saving) console.error(e)
-      setError(saving ? NOT_SAVED : e instanceof Error ? e.message : 'This image couldn’t be opened.')
+      setError(saving ? notSaved(e) : e instanceof Error ? e.message : 'This image couldn’t be opened.')
     } finally {
       setBusy(false)
     }
@@ -163,7 +163,7 @@ export function SetupScreen({ from, spread, trialsOpen, onTrials, onCreated }: P
       onCreated(puzzle.id)
     } catch (e) {
       console.error(e)
-      setError(NOT_SAVED)
+      setError(notSaved(e))
       setBusy(false)
     }
   }

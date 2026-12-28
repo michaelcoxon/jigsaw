@@ -1,6 +1,7 @@
 import { plainBackground } from '../core/background'
 import { MAX_PICTURE_SIDE, MAX_PIECES, MIN_PIECES } from '../core/limits'
 import { MAX_SEED } from '../core/rng'
+import { latestVersion, migrate, NewerVersionError, type Migration } from '../core/versions'
 import type { Background, PuzzleDefinition } from '../services/contracts'
 import { styles } from '../styles/registry'
 
@@ -26,6 +27,10 @@ const MAX_TITLE = 200
 /** APP15: free for any application to use. */
 const OUR_MARKER = 0xef
 const SIGNATURE = 'jigsaw-puzzle\0'
+
+/** For everything in the block, definition included. Their input comes from strangers and isn't checked until after. */
+const migrations: readonly Migration[] = []
+const FORMAT = latestVersion(migrations)
 
 interface Segment {
   marker: number
@@ -67,7 +72,7 @@ const fileName = (title: string) =>
 export async function writePuzzleFile({ title, definition, background, image }: PuzzleFile): Promise<File> {
   const bytes = new Uint8Array(await image.arrayBuffer())
   const name = title.slice(0, MAX_TITLE)
-  const body = new TextEncoder().encode(SIGNATURE + JSON.stringify({ title: name, definition, background }))
+  const body = new TextEncoder().encode(SIGNATURE + JSON.stringify({ format: FORMAT, title: name, definition, background }))
   const length = body.length + 2
   if (length > 0xffff) throw new Error('Puzzle data is too large for one block')
   const block = new Uint8Array([0xff, OUR_MARKER, length >> 8, length & 0xff, ...body])
@@ -81,8 +86,9 @@ export async function writePuzzleFile({ title, definition, background, image }: 
 export async function readPuzzleFile(file: File): Promise<PuzzleFile> {
   const damaged = new PuzzleFileError(`“${file.name}” is damaged or isn’t a puzzle file. Ask for it to be sent again.`)
   if (file.size > MAX_FILE_BYTES) throw damaged
+  const newer = new PuzzleFileError(`“${file.name}” was made with a newer version of this app. Update it, then try again.`)
   const bytes = new Uint8Array(await file.arrayBuffer())
-  let content: unknown
+  let content: Record<string, unknown>
   let size: { width: number; height: number }
   let image: Blob
   try {
@@ -90,14 +96,17 @@ export async function readPuzzleFile(file: File): Promise<PuzzleFile> {
     const text = (s: Segment) => new TextDecoder().decode(bodyOf(bytes, s))
     const ours = segments.find((s) => s.marker === OUR_MARKER && text(s).startsWith(SIGNATURE))
     if (!ours) throw new Error('No puzzle data')
-    content = JSON.parse(text(ours).slice(SIGNATURE.length))
+    const parsed: unknown = JSON.parse(text(ours).slice(SIGNATURE.length))
+    if (!isObject(parsed)) throw new Error('Not an object')
+    // Files from before the format was stored are version 1.
+    const { format = 1, ...rest } = parsed
+    content = migrate(rest, format, migrations)
     size = sizeOf(bytes, segments)
     image = new Blob([bytes.slice(0, ours.start), bytes.slice(ours.end)], { type: 'image/jpeg' })
-  } catch {
-    throw damaged
+  } catch (error) {
+    throw error instanceof NewerVersionError ? newer : damaged
   }
-  if (!isObject(content)) throw damaged
-  const definition = checkDefinition(content.definition, file.name, damaged)
+  const definition = checkDefinition(content.definition, file.name, damaged, newer)
   if (definition.imageWidth !== size.width || definition.imageHeight !== size.height) throw damaged
   const title = typeof content.title === 'string' ? content.title.trim().slice(0, MAX_TITLE) : ''
   return { title: title || 'Untitled', definition, background: checkBackground(content.background), image }
@@ -121,9 +130,8 @@ function checkBackground(value: unknown): Background {
  * Files come from other people, so nothing is taken on trust. Unknown settings are refused
  * rather than skipped: skipping one would quietly cut different pieces.
  */
-function checkDefinition(value: unknown, name: string, damaged: PuzzleFileError): PuzzleDefinition {
+function checkDefinition(value: unknown, name: string, damaged: PuzzleFileError, newer: PuzzleFileError): PuzzleDefinition {
   if (!isObject(value)) throw damaged
-  const newer = new PuzzleFileError(`“${name}” was made with a newer version of this app. Update it, then try again.`)
   if (typeof value.version !== 'number') throw damaged
   if (value.version !== 1) throw newer
   const style = styles.find((s) => s.id === value.styleId)

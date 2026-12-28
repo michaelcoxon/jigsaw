@@ -16,6 +16,7 @@ const plain = { color: null, texture: 'plain' } as const
 const oak = { color: '#a47a4d', texture: 'wood' } as const
 
 const puzzle = (id: string, updatedAt: number): PuzzleRecord => ({
+  version: 1,
   id,
   title: id,
   createdAt: 0,
@@ -28,6 +29,9 @@ const puzzle = (id: string, updatedAt: number): PuzzleRecord => ({
   layoutLabel: '4 × 3',
   tries: [{ id: `${id}-try`, status: 'active', startedAt: 1, finishedAt: null, elapsedMs: 1000, progress: 0.2 }],
 })
+
+/** As stored before records had a version. */
+const unversioned = ({ version: _, ...rest }: PuzzleRecord) => rest
 
 async function libraryOf(...puzzles: PuzzleRecord[]) {
   const nothing = async () => {}
@@ -64,15 +68,19 @@ test('new pieces make a separate puzzle and leave the original alone', async () 
 })
 
 test('older stored puzzles gain a definition without changing their settings', () => {
-  const { definition: _, ...rest } = puzzle('a', 1)
+  const { definition: _, ...rest } = unversioned(puzzle('a', 1))
   const [upgraded] = upgradePuzzles([{ ...rest, settings, imageWidth: 400, imageHeight: 300 }], plain)
   expect(upgraded).toEqual(puzzle('a', 1))
   expect(upgraded.definition.shapeValues).not.toHaveProperty('position')
   expect(upgradePuzzles([upgraded], plain)[0]).toBe(upgraded)
 })
 
+test('puzzles stored before records had a version gain one, and nothing else changes', () => {
+  expect(upgradePuzzles([unversioned(puzzle('a', 1))], oak)).toEqual([puzzle('a', 1)])
+})
+
 test('stored puzzles with several cuts are split, keeping every try', () => {
-  const old = puzzle('Lake', 100)
+  const old = unversioned(puzzle('Lake', 100))
   const tried = (id: string, seed: number, status: 'active' | 'unfinished' | 'completed', at: number) => ({
     id, seed, status, startedAt: at, finishedAt: null, elapsedMs: 10, progress: 0.5,
   })
@@ -97,13 +105,13 @@ test('stored puzzles with several cuts are split, keeping every try', () => {
 })
 
 test('a first cut that was never begun leaves no empty puzzle', () => {
-  const [only, ...rest] = upgradePuzzles([{ ...puzzle('a', 1), tries: [{ ...puzzle('a', 1).tries[0], seed: 8 }] }], plain)
+  const [only, ...rest] = upgradePuzzles([{ ...unversioned(puzzle('a', 1)), tries: [{ ...puzzle('a', 1).tries[0], seed: 8 }] }], plain)
   expect(rest).toEqual([])
   expect([only.id, only.definition.seed]).toEqual(['a', 8])
 })
 
 test('puzzles from before backgrounds take over the old shared one, and new pieces keep it', async () => {
-  const { background: _, ...before } = puzzle('Lake', 1)
+  const { background: _, ...before } = unversioned(puzzle('Lake', 1))
   const [upgraded] = upgradePuzzles([before], oak)
   expect(upgraded).toEqual({ ...puzzle('Lake', 1), background: oak })
   const library = await libraryOf(upgraded)

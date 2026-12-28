@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { canReplay, currentTry, NOT_SAVED } from '../app/library'
+import { canReplay, currentTry, notSaved } from '../app/library'
 import { isPuzzleFile, PuzzleFileError } from '../app/puzzleFile'
 import { useApp, useLibraryState } from '../app/context'
 import type { PuzzleRecord } from '../services/contracts'
@@ -43,7 +43,7 @@ function summary(puzzle: PuzzleRecord) {
 
 export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCreated, onNewSettings, onDeleted }: Props) {
   const { library, services } = useApp()
-  const { puzzles, status } = useLibraryState()
+  const { puzzles, status, loadError } = useLibraryState()
   const [renaming, setRenaming] = useState<PuzzleRecord | null>(null)
   const [deleting, setDeleting] = useState<PuzzleRecord | null>(null)
   const [retrying, setRetrying] = useState<PuzzleRecord | null>(null)
@@ -76,7 +76,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
       onCreated((await library.import(file)).id)
     } catch (error) {
       if (!(error instanceof PuzzleFileError)) console.error(error)
-      setProblem({ title, text: error instanceof PuzzleFileError ? error.message : NOT_SAVED })
+      setProblem({ title, text: error instanceof PuzzleFileError ? error.message : notSaved(error) })
     }
   }
 
@@ -92,7 +92,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
       onCreated((await library.recut(puzzle)).id)
     } catch (error) {
       console.error(error)
-      setProblem({ title: 'Puzzle not created', text: NOT_SAVED })
+      setProblem({ title: 'Puzzle not created', text: notSaved(error) })
     }
   }
 
@@ -153,7 +153,7 @@ export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onCr
           )}
           {status === 'failed' && (
             <li className="px-3 py-2 text-sm text-danger">
-              Your saved puzzles couldn’t be opened. Check that this browser allows site storage, then reload.
+              {loadError}
             </li>
           )}
           {puzzles.map((p) => (

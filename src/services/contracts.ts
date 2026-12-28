@@ -48,6 +48,8 @@ export interface Background {
 
 /** One picture and one cut. Once made, only its name and tries change. */
 export interface PuzzleRecord {
+  /** The format of this record, apart from its definition, which has its own. */
+  version: 1
   id: string
   title: string
   createdAt: number
