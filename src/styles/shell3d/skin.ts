@@ -10,8 +10,6 @@ export interface Skin {
   area: number
   /** How far below each vertex the model's own surface starts, where it dips below the sheet. */
   dips: Float64Array
-  /** The share of the view from a point that the model itself leaves open. */
-  opennessAt: (p: V3) => number
   /** Smallest detail it can follow. */
   grain: number
   /** The same sheet with far fewer triangles, for shapes that nobody looks at closely. */
@@ -277,32 +275,6 @@ function opennessOf(points: readonly V3[], normals: readonly V3[], depth: Float3
   })
 }
 
-/** The share of the view from any point that the model's own surface, without its gaps bridged, leaves open. */
-function opennessIn(toSurface: Float32Array, { size: [nx, ny, nz], origin, cell }: Grid) {
-  return (p: V3) => {
-    const from = scale(sub(p, origin), 1 / cell)
-    let open = 0
-    for (const d of directions) {
-      let [x, y, z] = from
-      for (;;) {
-        const [i, j, k] = [Math.round(x), Math.round(y), Math.round(z)]
-        if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) {
-          open++
-          break
-        }
-        const near = toSurface[i + nx * (j + ny * k)]
-        if (near === 0) break
-        // Nothing is closer than this, so most of the way can be skipped.
-        const step = Math.max(0.8, Math.sqrt(near) - 1)
-        x += d[0] * step
-        y += d[1] * step
-        z += d[2] * step
-      }
-    }
-    return open / directions.length
-  }
-}
-
 /** Turns small patches of `values` with one sign into the other. */
 function dropScraps(values: Float64Array, near: readonly number[][], positive: boolean) {
   const seen = new Uint8Array(values.length)
@@ -491,7 +463,6 @@ export function wrap(corners: ArrayLike<number>): Skin {
     dips: dipsOf(sheet, toSurface, grid),
     areas,
     area,
-    opennessAt: opennessIn(toSurface, grid),
     grain: cell,
     rough: { ...rough, dips: dipsOf(rough, toSurface, grid) },
   }

@@ -1,10 +1,11 @@
 import type { Vec } from '../../core/contracts'
+import { enclosureOf } from './enclosure'
 import { toFrame, type Edge, type Layout, type SkinIndex } from './layout'
 import type { Skin } from './skin'
 import { along, at, cross, distance, dot, length, mix, scale, sub, unit, type V3 } from './vec3'
 
 /** The plain inside goes no deeper than where this share of the view is open, or it would show on the outside of thin parts such as hoses. */
-const SHOWN = 0.2
+const SHOWN = 0.1
 
 /** A corner of a cut triangle: where it is, and how much it takes from each original corner. */
 interface Corner {
@@ -159,14 +160,19 @@ export function buildPieces({ surfaces, skin, find }: Model, layout: Layout, onl
   const thickness = thicknessOf(layout, skin)
   const meshes = pieces.map(({ id }) => (only && !only.has(id) ? null : { surfaces: surfaces.map(empty), plain: empty() }))
 
-  /** Finds how deep the plain inside goes below each vertex of a sheet. */
+  const { escapes, opennessAt } = enclosureOf(surfaces)
+  /** Finds how deep the plain inside goes below each vertex of a sheet. Zero where the sheet only spans a gap, so there is nothing to fill. */
   const bottomsOf = ({ positions, normals, dips }: Pick<Skin, 'positions' | 'normals' | 'dips'>) => {
     const known = new Map<number, number>()
     return (v: number) => {
       let depth = known.get(v)
       if (depth === undefined) {
         const most = bottomAt(dips[v])
-        const share = [1, 0.8, 0.6, 0.45, 0.3, 0.15].find((s) => skin.opennessAt(along(at(positions, v), at(normals, v), -s * most)) <= SHOWN)
+        const n = at(normals, v)
+        const share = [1, 0.8, 0.6, 0.45, 0.3, 0.15].find((s) => {
+          const p = along(at(positions, v), n, -s * most)
+          return !escapes(p, n) && opennessAt(p) <= SHOWN
+        })
         depth = (share ?? 0) * most
         known.set(v, depth)
       }
@@ -222,7 +228,7 @@ export function buildPieces({ surfaces, skin, find }: Model, layout: Layout, onl
         const depth = share.reduce((s, w, k) => s + w * bottoms[k], 0)
         return { p, n, depth, bottom: along(p, n, -depth) }
       })
-      if (lower.every((l) => l.depth < 0.05 * thickness)) return
+      if (v.some((i) => !roughBottomOf(i))) return
       for (let k = 2; k < shape.length; k++) {
         const [a, b, c] = [lower[0], lower[k - 1], lower[k]]
         triangle(mesh.plain, [a.bottom, c.bottom, b.bottom], [scale(a.n, -1), scale(c.n, -1), scale(b.n, -1)])
@@ -255,9 +261,11 @@ export function buildPieces({ surfaces, skin, find }: Model, layout: Layout, onl
         const mesh = meshes[piece]
         if (!mesh) return
         const middle = shape.reduce<V3>((s, c) => along(s, c.p, 1 / shape.length), [0, 0, 0])
-        // Whatever lies below the slab would only stick out of the plain inside.
+        // Whatever lies below the slab would only stick out of the plain inside, unless it can be seen from outside.
         const under = find(middle)
-        if (under !== null && depthBelow(skin, under, middle) > bottomAt(skin.dips[under])) return
+        const facing = cross(sub(shape[1].p, shape[0].p), sub(shape[2].p, shape[0].p))
+        const seen = (v: number) => opennessAt(along(middle, unit(facing), 1e-3 * pitch)) > (dot(facing, at(skin.normals, v)) > 0 ? 0 : SHOWN)
+        if (under !== null && depthBelow(skin, under, middle) > bottomAt(skin.dips[under]) && !seen(under)) return
         const out = mesh.surfaces[index]
         for (let k = 2; k < shape.length; k++) {
           for (const { p, share } of [shape[0], shape[k - 1], shape[k]]) {

@@ -5,7 +5,7 @@ import { edgesLineUp, type ShellPose } from '../../src/styles/shell3d/modelGame'
 import { wrap, type Skin } from '../../src/styles/shell3d/skin'
 import { buildPieces, type Built, type Model } from '../../src/styles/shell3d/slice'
 import { at, cross, dot, length, sub, type V3 } from '../../src/styles/shell3d/vec3'
-import { ballCorners } from '../helpers/ball'
+import { ballCorners, hoseCorners, hoses } from '../helpers/ball'
 
 function modelOf(corners: number[]): Model {
   const skin = wrap(corners)
@@ -85,6 +85,22 @@ test('pieces share out the whole surface, without gaps or overlaps', () => {
   })
   // Slivers thinner than rounding errors may land on either side.
   expect(strays / total).toBeLessThan(0.0005)
+})
+
+test('the plain inside stays within thin parts, and never spans the gap between them', () => {
+  const model = modelOf(hoseCorners())
+  const pieces = buildPieces(model, layoutOf(model, 12))
+  let inside = 0
+  let outside = 0
+  for (const { plain } of pieces.map((p) => p!)) {
+    middles(plain).forEach(([x, , z], t) => {
+      const area = areaOf(plain.positions.slice(t * 9, t * 9 + 9))
+      if (Math.hypot(Math.abs(x) - hoses.apart / 2, z) < 1.1 * hoses.radius) inside += area
+      else outside += area
+    })
+  }
+  expect(inside).toBeGreaterThan(0) // The hoses' cut ends are still closed.
+  expect(outside / (inside + outside)).toBeLessThan(0.02)
 })
 
 test('building a few pieces gives the same ones as building them all', () => {

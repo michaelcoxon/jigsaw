@@ -23,7 +23,7 @@ style or shape.
 
 - Play the 50-piece helmet to the end on a real phone.
 - Decide that the cut and the `.jigsaw3d` format are final, then add saved samples to the tests.
-- Tidy the small plain scraps that show where thin parts, such as hoses, are cut.
+- Pieces that hold several thin parts, such as hoses, can be made of separate bits with nothing between them. Decide whether that is fine.
 
 ## Compressed 3D models
 

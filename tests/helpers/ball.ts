@@ -20,6 +20,24 @@ export function ballCorners(steps = 24, open = false): number[] {
   return out
 }
 
+/** Two closed hoses side by side, with a narrow gap between them. */
+export const hoses = { radius: 0.09, apart: 0.3, half: 1 }
+export function hoseCorners(): number[] {
+  const out: number[] = []
+  const [round, long] = [16, 24]
+  for (const middle of [-hoses.apart / 2, hoses.apart / 2]) {
+    const at = (i: number, j: number, r = hoses.radius): P => {
+      const a = (2 * Math.PI * i) / round
+      return [middle + r * Math.cos(a), hoses.half * ((2 * j) / long - 1), r * Math.sin(a)]
+    }
+    for (let i = 0; i < round; i++) {
+      for (let j = 0; j < long; j++) out.push(...at(i, j), ...at(i, j + 1), ...at(i + 1, j), ...at(i + 1, j), ...at(i, j + 1), ...at(i + 1, j + 1))
+      out.push(...at(i, 0), ...at(i + 1, 0), ...at(0, 0, 0), ...at(i + 1, long), ...at(i, long), ...at(0, long, 0))
+    }
+  }
+  return out
+}
+
 /** A .glb with this content and data. */
 export function glb(content: object, data: Uint8Array = new Uint8Array()): Buffer {
   const text = Buffer.from(JSON.stringify(content))
