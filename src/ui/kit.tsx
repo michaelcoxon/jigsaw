@@ -1,0 +1,110 @@
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+
+const icons = {
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
+  pause: 'M9 6v12M15 6v12',
+  play: 'M8 5.5v13l10-6.5z',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01',
+  sound: 'M5 10v4h3l4 4V6L8 10zM16 9.5a4 4 0 010 5M18.5 7a8 8 0 010 10',
+  muted: 'M5 10v4h3l4 4V6L8 10zM16 10l5 5M21 10l-5 5',
+  surface: 'M12 4a8 8 0 1 0 0 16c1.5 0 2-1 1.5-2-.6-1.4.3-2.5 1.7-2.5H17a3 3 0 0 0 3-3C20 7.5 16.5 4 12 4zM8 11h.01M11 8h.01M15.5 9h.01',
+  retry: 'M5 12a7 7 0 107-7H7M10 2L7 5l3 3',
+  history: 'M5 20V11M12 20V5M19 20v-6',
+  fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  edit: 'M5 19l1-4L16 5l3 3L9 18z',
+  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+  dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01',
+} as const
+
+export type IconName = keyof typeof icons
+
+export const Icon = ({ name }: { name: IconName }) => (
+  <svg viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={icons[name]} />
+  </svg>
+)
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>
+
+export const IconButton = ({ icon, label, className = '', ...rest }: ButtonProps & { icon: IconName; label: string }) => (
+  <button
+    type="button"
+    aria-label={label}
+    title={label}
+    className={`grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-ink aria-pressed:bg-hover aria-pressed:text-accent ${className}`}
+    {...rest}
+  >
+    <Icon name={icon} />
+  </button>
+)
+
+const looks = {
+  primary: 'bg-accent text-on-accent hover:brightness-110',
+  plain: 'bg-hover text-ink hover:brightness-95',
+  danger: 'text-danger hover:bg-hover',
+}
+
+export const Button = ({ look = 'plain', className = '', ...rest }: ButtonProps & { look?: keyof typeof looks }) => (
+  <button
+    type="button"
+    className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 font-medium disabled:opacity-50 ${looks[look]} ${className}`}
+    {...rest}
+  />
+)
+
+/** A set of options where one is chosen. */
+export function Segmented<T extends string>({ label, value, options, onChange }: {
+  label: string
+  value: T
+  options: readonly { value: T; label: string }[]
+  onChange(value: T): void
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex rounded-lg bg-hover p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={o.value === value}
+          onClick={() => onChange(o.value)}
+          className="min-h-9 flex-1 rounded-md px-3 text-sm text-muted aria-pressed:bg-raised aria-pressed:font-medium aria-pressed:text-ink"
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Native modal: the browser handles focus trapping and Escape. */
+export function Dialog({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    if (!dialog.open) dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+      onClick={(e) => e.target === ref.current && onClose()}
+      className="m-auto max-h-[85dvh] w-[min(30rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl bg-raised text-ink"
+    >
+      <div className="p-5">
+        <div className="mb-3 flex items-center justify-between gap-4">
+          <h2 className="text-xl font-semibold">{title}</h2>
+          <IconButton icon="close" label="Close" onClick={onClose} className="-mr-2" />
+        </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}

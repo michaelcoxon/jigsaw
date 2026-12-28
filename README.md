@@ -1,0 +1,33 @@
+# Jigsaw
+
+Turn your own images into jigsaw puzzles. Runs entirely in the browser: images, puzzles and progress stay on the device.
+
+```
+npm install
+npm run dev        # start the app
+npm test           # unit and browser tests (first run: npx playwright install chromium)
+npm run build      # typecheck and build to dist/
+```
+
+## Where things plug in
+
+The UI depends on two contract files, never on concrete implementations.
+
+**Puzzles: `src/core/contracts.ts`**
+
+| To add | Implement | Register in |
+| --- | --- | --- |
+| A new connector shape | `EdgeShape` (declares its own sliders and presets) | the style's `shapes` |
+| A different way to divide the picture | `CutLayout` | the style's `layout` |
+| A new kind of jigsaw, such as 3D | `PuzzleStyle`, whose `createGame` owns its own rendering and input | `src/styles/registry.ts` |
+
+`Assembly` (which pieces are joined) is generic over a pose, so it can be reused by a 3D style. The setup form currently
+uses the first style and shape; it needs a picker once there is more than one.
+
+Saved puzzles store a seed and settings, not outlines. Changing how an existing shape or layout is generated therefore
+changes puzzles already saved with it. Add a new id instead.
+
+**Storage and devices: `src/services/contracts.ts`**
+
+`PuzzleRepository`, `ImageStore`, `ProgressStore`, `PreferencesStore`, `ImageImporter` and `SoundPlayer`. All storage is
+async and uses JSON records with UUIDs. To add a back end, implement these and swap them in `src/services/index.ts`.
