@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useApp, useLibraryState } from './app/context'
 import { currentTry } from './app/library'
 import type { PuzzleRecord } from './services/contracts'
@@ -16,27 +16,31 @@ export function App() {
   const { saveError } = useLibraryState()
   const [view, setView] = useState<View>(setup)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [trialsOpen, setTrialsOpen] = useState(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const puzzle = view.kind === 'play' ? library.find(view.id) : undefined
 
-  const go = (next: View) => {
+  const go = (next: View, keepMenu = false) => {
     setView(next)
-    setMenuOpen(false)
+    setMenuOpen(keepMenu)
   }
 
   return (
     <div className="flex h-dvh">
       <Sidebar
         activeId={view.kind === 'play' ? view.id : null}
+        docked={view.kind === 'setup'}
         open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        onSelect={(id) => go({ kind: 'play', id })}
+        onClose={closeMenu}
+        onSelect={(id, keepOpen) => go({ kind: 'play', id }, keepOpen)}
         onNew={() => go(setup())}
+        onImported={(id) => go({ kind: 'play', id })}
         onDeleted={(id) => view.kind === 'play' && view.id === id && go(setup())}
       />
       <main className="flex min-w-0 flex-1 flex-col">
         {saveError && <p role="alert" className="bg-raised px-4 py-2 text-sm text-danger">{saveError}</p>}
         {puzzle ? (
-          <PlayScreen key={currentTry(puzzle).id} puzzle={puzzle} onMenu={() => setMenuOpen(true)} onNewSettings={(p) => go(setup(p))} />
+          <PlayScreen key={currentTry(puzzle).id} puzzle={puzzle} trialsOpen={trialsOpen} onTrials={setTrialsOpen} onMenu={() => setMenuOpen(true)} onOpen={(id) => go({ kind: 'play', id })} onNewSettings={(p) => go(setup(p))} />
         ) : (
           <>
             <header className="border-b border-line px-2 py-1.5 md:hidden">

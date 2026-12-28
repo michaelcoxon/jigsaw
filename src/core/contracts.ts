@@ -42,12 +42,28 @@ export interface ShapeParam {
   min: number
   max: number
   step: number
+  /** Not a choice for the player: marks which behaviour a puzzle was made with. */
+  hidden?: true
+  /**
+   * For values added after puzzles had already been saved: what the shape did before
+   * the value existed. Never change a value's unit, only its range.
+   */
+  whenMissing?(values: ShapeValues): number
 }
 
 export interface ShapePreset {
   id: string
   name: string
   values: ShapeValues
+}
+
+/** One slider that moves several values together, from `none` to `full`. */
+export interface ShapeVariance {
+  label: string
+  low: string
+  high: string
+  none: ShapeValues
+  full: ShapeValues
 }
 
 export interface EdgeRequest {
@@ -57,6 +73,11 @@ export interface EdgeRequest {
   scale: number
   rng: Rng
   values: ShapeValues
+  /**
+   * From 0, exactly as asked, to 1, as modest as the shape can be. The layout raises
+   * it for edges that would collide with another side of the same piece.
+   */
+  calm?: number
 }
 
 export interface EdgeShape {
@@ -65,9 +86,14 @@ export interface EdgeShape {
   params: readonly ShapeParam[]
   presets: readonly ShapePreset[]
   defaults: ShapeValues
+  variance?: ShapeVariance
   createEdge(request: EdgeRequest): Curve
+  /** The same edge as if it had no knob or hole. */
+  withoutConnector(edge: Curve): Curve
   /** How far shared corners may drift, as a fraction of the piece size. */
   cornerDrift(values: ShapeValues): number
+  /** Whether the layout must check for collisions and calm the edges involved. */
+  needsFitting(values: ShapeValues): boolean
 }
 
 export interface PieceDef {
@@ -77,6 +103,8 @@ export interface PieceDef {
   bounds: Rect
   centre: Vec
   neighbours: readonly number[]
+  /** The outline without knobs or holes. Together with `outline`, everywhere the piece can be held. */
+  grip: Curve
 }
 
 export interface Cut {
@@ -134,12 +162,23 @@ export interface GameEvents {
   onComplete(): void
 }
 
+/** Things a player can change in the middle of a game. */
+export interface PlayOptions {
+  /** Who gets a drag that starts in a hole: the piece around it, or whatever shows through. */
+  holes: 'top' | 'visible'
+  /** How strongly cuts show between joined pieces. */
+  seams: 'full' | 'faint' | 'none'
+  bevel: 'sharp' | 'soft' | 'softer'
+}
+
 export interface GameOptions {
   host: HTMLElement
+  /** Must stay open until the game is disposed. */
   image: ImageBitmap
   cut: Cut
   seed: number
   snapshot: GameSnapshot | null
+  options: PlayOptions
   events: GameEvents
 }
 
@@ -149,6 +188,7 @@ export interface Game {
   snapshot(): GameSnapshot
   zoomBy(factor: number): void
   fit(): void
+  setOptions(options: PlayOptions): void
   dispose(): void
 }
 
@@ -158,6 +198,7 @@ export interface PreviewOptions {
   cut: Cut
   /** "detail" shows a few middle pieces, pulled slightly apart. */
   mode: 'whole' | 'detail'
+  bevel: PlayOptions['bevel']
 }
 
 export interface PuzzleStyle {

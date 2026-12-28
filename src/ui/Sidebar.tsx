@@ -1,16 +1,21 @@
-import { useEffect, useState } from 'react'
-import { currentTry } from '../app/library'
+import { useEffect, useRef, useState } from 'react'
+import { currentTry, NOT_SAVED } from '../app/library'
+import { isPuzzleFile, PuzzleFileError } from '../app/puzzleFile'
 import { useApp, useLibraryState } from '../app/context'
 import type { PuzzleRecord } from '../services/contracts'
 import { bestTry, formatTime } from '../core/tries'
-import { Button, Dialog, Icon, IconButton } from './kit'
+import { Button, Dialog, Icon, IconButton, SplitButton } from './kit'
 
 interface Props {
   activeId: string | null
+  /** Always shown beside the page on wide screens. Otherwise it slides over the page. */
+  docked: boolean
   open: boolean
   onClose(): void
-  onSelect(id: string): void
+  /** `keepOpen` lets a mouse or keyboard click through the list. It is false for touch, where the list hides the board. */
+  onSelect(id: string, keepOpen: boolean): void
   onNew(): void
+  onImported(id: string): void
   onDeleted(id: string): void
 }
 
@@ -33,32 +38,94 @@ function summary(puzzle: PuzzleRecord) {
   return best ? `${puzzle.pieceCount} pieces, best ${formatTime(best.elapsedMs)}` : `${puzzle.pieceCount} pieces, not started`
 }
 
-export function Sidebar({ activeId, open, onClose, onSelect, onNew, onDeleted }: Props) {
-  const { library } = useApp()
+export function Sidebar({ activeId, docked, open, onClose, onSelect, onNew, onImported, onDeleted }: Props) {
+  const { library, services } = useApp()
   const { puzzles, status } = useLibraryState()
   const [renaming, setRenaming] = useState<PuzzleRecord | null>(null)
   const [deleting, setDeleting] = useState<PuzzleRecord | null>(null)
 
+  const nav = useRef<HTMLElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [problem, setProblem] = useState<{ title: string; text: string } | null>(null)
+  const inDialog = renaming !== null || deleting !== null || problem !== null
+
+  async function exportPuzzle(puzzle: PuzzleRecord) {
+    try {
+      await services.files.send(await library.export(puzzle.id))
+    } catch (error) {
+      console.error(error)
+      setProblem({
+        title: 'Puzzle not exported',
+        text: `“${puzzle.title}” couldn’t be exported. Its picture may have been cleared from browser storage.`,
+      })
+    }
+  }
+
+  async function importPuzzle(file: File) {
+    const title = 'Puzzle not imported'
+    // Phones don't know the file type, so the picker can't filter for it.
+    if (!isPuzzleFile(file.name)) {
+      setProblem({ title, text: `“${file.name}” isn’t a puzzle file. Choose one that ends in .jigsaw. To use a picture, choose New puzzle.` })
+      return
+    }
+    try {
+      onImported((await library.import(file)).id)
+    } catch (error) {
+      if (!(error instanceof PuzzleFileError)) console.error(error)
+      setProblem({ title, text: error instanceof PuzzleFileError ? error.message : NOT_SAVED })
+    }
+  }
+
+  // While it lies over the page, the list stays until the player clicks away from it.
   useEffect(() => {
-    if (!open) return
+    if (!open || inDialog) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onDown = (e: PointerEvent) => !nav.current!.contains(e.target as Node) && onClose()
     addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  }, [open, onClose])
+    addEventListener('pointerdown', onDown)
+    return () => {
+      removeEventListener('keydown', onKey)
+      removeEventListener('pointerdown', onDown)
+    }
+  }, [open, inDialog, onClose])
+
+  useEffect(() => {
+    // Opened from the keyboard: carry on inside the list.
+    if (open && document.activeElement?.matches('main :focus-visible')) nav.current!.querySelector('button')!.focus()
+  }, [open])
 
   return (
     <>
       {open && <div className="fixed inset-0 z-20 bg-black/50 md:hidden" onClick={onClose} />}
       <nav
+        ref={nav}
         aria-label="Puzzles"
-        className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-line bg-panel transition-[translate,visibility] duration-200 md:visible md:static md:translate-x-0 ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-line bg-panel transition-[translate,visibility] duration-200 ${docked ? 'md:visible md:static md:translate-x-0' : 'shadow-xl'} ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}
       >
         <div className="flex items-center gap-2 p-3">
-          <Button onClick={onNew} aria-current={activeId === null ? 'page' : undefined} className="flex-1 !justify-start">
+          <SplitButton
+            onClick={onNew}
+            aria-current={activeId === null ? 'page' : undefined}
+            className="flex-1"
+            menuLabel="More ways to add a puzzle"
+            items={[{ icon: 'import', label: 'Import puzzle', onSelect: () => picker.current!.click() }]}
+          >
             <Icon name="plus" />
             New puzzle
-          </Button>
-          <IconButton icon="close" label="Close menu" onClick={onClose} className="md:hidden" />
+          </SplitButton>
+          {/* Outside the menu, which is gone by the time a file has been chosen. */}
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              // Lets the same file be chosen again.
+              e.target.value = ''
+              if (file) void importPuzzle(file)
+            }}
+          />
+          <IconButton icon="close" label="Close menu" onClick={onClose} className={docked ? 'md:hidden' : ''} />
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           {status === 'ready' && puzzles.length === 0 && (
@@ -73,7 +140,7 @@ export function Sidebar({ activeId, open, onClose, onSelect, onNew, onDeleted }:
             <li key={p.id} className={`group relative rounded-xl hover:bg-hover ${p.id === activeId ? 'bg-hover' : ''}`}>
               <button
                 type="button"
-                onClick={() => onSelect(p.id)}
+                onClick={(e) => onSelect(p.id, (e.nativeEvent as PointerEvent).pointerType !== 'touch')}
                 aria-current={p.id === activeId ? 'page' : undefined}
                 className="flex w-full items-center gap-3 rounded-xl p-2 text-left"
               >
@@ -85,12 +152,9 @@ export function Sidebar({ activeId, open, onClose, onSelect, onNew, onDeleted }:
               </button>
               {p.id === activeId && (
                 <div className="flex gap-1 px-2 pb-2">
-                  <Button className="flex-1 !px-2 text-sm" onClick={() => setRenaming(p)}>
-                    <Icon name="edit" /> Rename
-                  </Button>
-                  <Button look="danger" className="flex-1 !px-2 text-sm" onClick={() => setDeleting(p)}>
-                    <Icon name="trash" /> Delete
-                  </Button>
+                  <Button className="flex-1 !px-2 text-sm" onClick={() => setRenaming(p)}>Rename</Button>
+                  <Button className="flex-1 !px-2 text-sm" onClick={() => void exportPuzzle(p)}>Export</Button>
+                  <Button look="danger" className="flex-1 !px-2 text-sm" onClick={() => setDeleting(p)}>Delete</Button>
                 </div>
               )}
             </li>
@@ -111,6 +175,11 @@ export function Sidebar({ activeId, open, onClose, onSelect, onNew, onDeleted }:
             <input name="title" aria-label="Name" defaultValue={renaming.title} autoFocus required className="min-h-10 min-w-0 flex-1 rounded-lg border border-field bg-panel px-3" />
             <Button look="primary" type="submit">Rename</Button>
           </form>
+        </Dialog>
+      )}
+      {problem && (
+        <Dialog title={problem.title} onClose={() => setProblem(null)}>
+          <p className="text-muted">{problem.text}</p>
         </Dialog>
       )}
       {deleting && (

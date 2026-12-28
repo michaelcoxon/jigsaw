@@ -1,6 +1,62 @@
 import type { Curve, CutLayout, PieceDef, PlanRequest, Vec } from '../../core/contracts'
 import { boundsOf, concat, line, reverse, sample } from '../../core/curve'
 import { deriveRng } from '../../core/rng'
+import { collide, folds } from './collisions'
+
+/** An edge between two corners, which can be redrawn more calmly from the same random numbers. */
+interface Edge {
+  draw(calm: number): Curve
+  calm: number
+  curve: Curve
+  points: Vec[]
+  fixed: boolean
+}
+
+const CALM_STEPS = 10
+
+/** Fewer points than for drawing: enough to notice a collision, and quick for 500 pieces. */
+const pointsOf = (curve: Curve) => sample(curve, 6)
+
+/**
+ * Calms edges until no piece has two sides in each other's way. Pieces are always
+ * visited in the same order, so a seed still gives the same cut everywhere.
+ */
+function settle(pieces: readonly (readonly Edge[])[], corners: readonly (readonly Vec[])[], scale: number) {
+  const calmDown = (e: Edge) => {
+    // Calming in steps can pass through a shape that folds over itself, so go on until it doesn't.
+    do {
+      e.calm++
+      e.curve = e.draw(e.calm / CALM_STEPS)
+    } while (e.calm < CALM_STEPS && folds(sample(e.curve, 8)))
+    e.points = pointsOf(e.curve)
+  }
+  const touching = new Map<Edge, number[]>()
+  pieces.forEach((sides, id) => sides.forEach((e) => touching.set(e, [...(touching.get(e) ?? []), id])))
+  for (const e of touching.keys()) if (!e.fixed && folds(sample(e.curve, 8))) calmDown(e)
+  const waiting = pieces.map((_, id) => id)
+  const queued = new Set(waiting)
+  for (let next = 0; next < waiting.length; next++) {
+    const id = waiting[next]
+    queued.delete(id)
+    const sides = pieces[id]
+    for (let i = 0; i < 4; i++) {
+      for (let j = i + 1; j < 4; j++) {
+        // Side i runs from corner i to corner i + 1, clockwise.
+        const shared = j === i + 1 ? corners[id][j] : i === 0 && j === 3 ? corners[id][0] : null
+        if (!collide(sides[i].points, sides[j].points, shared, scale)) continue
+        for (const e of [sides[i], sides[j]]) {
+          if (e.fixed || e.calm >= CALM_STEPS) continue
+          calmDown(e)
+          for (const other of touching.get(e)!) {
+            if (queued.has(other)) continue
+            queued.add(other)
+            waiting.push(other)
+          }
+        }
+      }
+    }
+  }
+}
 
 /** Average piece side, in world units. */
 export const PIECE_SIZE = 100
@@ -56,9 +112,12 @@ export const gridLayout: CutLayout = {
       }
     }
 
-    const edge = (from: Vec, to: Vec, onBorder: boolean): Curve => {
-      const rng = nextRng()
-      return onBorder ? line(from, to) : shape.createEdge({ from, to, scale, rng, values })
+    const edge = (from: Vec, to: Vec, onBorder: boolean): Edge => {
+      const index = stream++
+      const draw = (calm: number) =>
+        onBorder ? line(from, to) : shape.createEdge({ from, to, scale, rng: deriveRng(seed, index), values, calm })
+      const curve = draw(0)
+      return { draw, calm: 0, curve, points: pointsOf(curve), fixed: onBorder }
     }
     const across = corners.map((row, y) =>
       row.slice(1).map((to, x) => edge(row[x], to, y === 0 || y === rows)),
@@ -67,16 +126,26 @@ export const gridLayout: CutLayout = {
       .slice(1)
       .map((row, y) => row.map((to, x) => edge(corners[y][x], to, x === 0 || x === cols)))
 
+    if (shape.needsFitting(values)) {
+      const cells = Array.from({ length: rows * cols }, (_, id) => ({ x: id % cols, y: Math.floor(id / cols) }))
+      settle(
+        cells.map(({ x, y }) => [across[y][x], down[y][x + 1], across[y + 1][x], down[y][x]]),
+        cells.map(({ x, y }) => [corners[y][x], corners[y][x + 1], corners[y + 1][x + 1], corners[y + 1][x]]),
+        scale,
+      )
+    }
+
     const pieces: PieceDef[] = []
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
         const id = y * cols + x
-        const outline = concat([
-          across[y][x],
-          down[y][x + 1],
-          reverse(across[y + 1][x]),
-          reverse(down[y][x]),
-        ])
+        const sides = [
+          across[y][x].curve,
+          down[y][x + 1].curve,
+          reverse(across[y + 1][x].curve),
+          reverse(down[y][x].curve),
+        ]
+        const outline = concat(sides)
         const neighbours: number[] = []
         if (x > 0) neighbours.push(id - 1)
         if (x < cols - 1) neighbours.push(id + 1)
@@ -88,6 +157,7 @@ export const gridLayout: CutLayout = {
           bounds: boundsOf(sample(outline), 1),
           centre: { x: (x + 0.5) * cw, y: (y + 0.5) * ch },
           neighbours,
+          grip: concat(sides.map(shape.withoutConnector)),
         })
       }
     }

@@ -3,22 +3,23 @@ import { Dialog } from './kit'
 interface Props {
   unfinished: boolean
   onClose(): void
-  onSameCut(): void
-  onNewCut(): void
+  onSamePieces(): void
+  onNewPieces(): void
   onNewSettings(): void
 }
 
-export function RetryDialog({ unfinished, onClose, onSameCut, onNewCut, onNewSettings }: Props) {
+export function RetryDialog({ unfinished, onClose, onSamePieces, onNewPieces, onNewSettings }: Props) {
   const options = [
-    { title: 'Same cut', text: 'Exactly the same pieces and starting layout. Added to this puzzle’s tries.', act: onSameCut },
-    { title: 'New cut', text: 'Same image and settings, with freshly cut pieces. Added to this puzzle’s tries.', act: onNewCut },
+    { title: 'Same pieces', text: 'Exactly the same pieces and starting layout. Added to this puzzle’s tries.', act: onSamePieces },
+    { title: 'New pieces', text: 'Same image and settings, with every piece cut differently. Makes a separate puzzle.', act: onNewPieces },
     { title: 'New settings', text: 'Same image, starting from these settings. Makes a separate puzzle.', act: onNewSettings },
   ]
   return (
     <Dialog title="Retry puzzle" onClose={onClose}>
       {unfinished && (
         <p className="mb-3 text-sm text-muted">
-          With the same cut or a new cut, your current try stays in the history as unfinished and can’t be resumed.
+          With the same pieces, your current try stays in the history as unfinished and can’t be resumed. The other
+          options leave it as it is, so you can come back to it.
         </p>
       )}
       <div className="flex flex-col gap-2">

@@ -1,29 +1,20 @@
 import type { TryRecord } from '../services/contracts'
 
-export interface CutGroup {
-  seed: number
-  label: string
-  tries: TryRecord[]
-  best: TryRecord | null
-}
+/** A try whose clock waits for the first move. */
+export const newTry = (): TryRecord => ({
+  id: crypto.randomUUID(),
+  status: 'active',
+  startedAt: null,
+  finishedAt: null,
+  elapsedMs: 0,
+  progress: 0,
+})
 
 /** Quickest completed try. */
 export function bestTry(tries: readonly TryRecord[]): TryRecord | null {
   return tries
     .filter((t) => t.status === 'completed')
     .reduce<TryRecord | null>((best, t) => (!best || t.elapsedMs < best.elapsedMs ? t : best), null)
-}
-
-/** Groups tries by seed, numbering cuts in the order they were first played. */
-export function groupByCut(tries: readonly TryRecord[]): CutGroup[] {
-  const groups = new Map<number, TryRecord[]>()
-  for (const t of tries) groups.set(t.seed, [...(groups.get(t.seed) ?? []), t])
-  return [...groups].map(([seed, list], i) => ({
-    seed,
-    label: `Cut ${i + 1}`,
-    tries: list,
-    best: bestTry(list),
-  }))
 }
 
 /** Time gained or lost against the completed try before this one, in the same list. */

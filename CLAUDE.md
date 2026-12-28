@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Rules
 
 - Claude has no git write permissions. This covers only commits and syncing with a remote (push, pull and similar). Leave finished work uncommitted: the owner reviews it manually before committing.
-- Every A/B test explains itself on the screen or feature being tested: what is being compared, why, and how to decide. `ComparisonNote` in `src/ui/History.tsx` is the example to follow.
+- Every A/B test explains itself on the screen or feature being tested: what is being compared, why, and how to decide. The `Trial` sections in `src/ui/TrialsPanel.tsx` are the example to follow.
 
 ## Architecture
 
@@ -18,9 +18,15 @@ Client-side jigsaw app. Everything replaceable sits behind an interface, because
 
 ## Gotchas
 
-- Saved puzzles store a seed and settings, not outlines. Changing the maths or the order of random draws in an existing shape or layout re-cuts saved puzzles; add a new id instead.
-- Connector limits in `knobEdge.ts` stop knobs colliding inside a piece. After changing them, run the "outlines never cross themselves" unit test.
-- The two views in `History.tsx` are a deliberate trial. Keep both, and `ComparisonNote`, until the user picks one.
+- Saved puzzles store a `PuzzleDefinition` (seed, settings and picture size), not outlines, so existing definitions must keep cutting the same pieces. Extend shapes by adding settings: never change a setting's unit, only its range, and give each new one a `whenMissing` that returns what the shape did before. Take new random draws after the existing ones. `tests/unit/savedCuts.spec.ts` guards this; fix the code, not its hashes.
+- The "Shape variance" slider only sets other values, listed in `EdgeShape.variance`; it isn't stored itself.
+- `settle` in `gridLayout.ts` stops connectors colliding inside a piece: it redraws the edges involved with a higher `calm`. Its order and thresholds, and how `knobEdge.ts` responds to `calm`, are part of every saved cut. Puzzles without the hidden `fitted` setting use the older shared limit in `reach`. After changing any of these, or a setting's range, run the "outlines never cross themselves" and saved-cut unit tests.
+- Stored puzzles from older versions pass through `src/services/upgrade.ts`. Extend it when `PuzzleRecord` changes shape.
+- A puzzle is one picture and one cut, and is immutable apart from its name, background and tries. Anything that would change its pieces makes a new puzzle, so an export always recreates it exactly.
+- `src/app/puzzleFile.ts` reads and writes `.jigsaw` files: a JPEG with the definition in an APP15 block. Files come from strangers, so validate every value. Refuse unknown settings instead of skipping them, because skipping one cuts different pieces.
+- Gameplay trials live in `TrialsPanel.tsx` and can be switched while playing. Keep every option until the user picks one.
+- `RISKS.md` lists weaknesses the owner has accepted. Read it before adding a back end, sharing or import.
+- `BACKLOG.md` holds ideas discussed but not scheduled. Add to it when the owner puts something off.
 
 ## Commands
 

@@ -1,28 +1,26 @@
 import type { GameSnapshot } from '../core/contracts'
-import type { ImportedImage, PuzzleRecord, PuzzleSettings, Services, TryRecord } from '../services/contracts'
+import { plainBackground } from '../core/background'
+import { randomSeed } from '../core/rng'
+import { numberedTitle } from '../core/titles'
+import { newTry } from '../core/tries'
+import type { Background, Picture, PuzzleDefinition, PuzzleRecord, PuzzleSettings, Services, TryRecord } from '../services/contracts'
 import { resolveStyle } from '../styles/registry'
+import { PuzzleFileError, readPuzzleFile, writePuzzleFile } from './puzzleFile'
 
 export interface LibraryState {
   status: 'loading' | 'ready' | 'failed'
-  /** Most recently played first. */
+  /** Most recently played first. Opening or retrying a puzzle doesn't count as playing it. */
   puzzles: readonly PuzzleRecord[]
   /** Set when the latest save failed. */
   saveError: string | null
 }
 
 export type PuzzleImage =
-  | { kind: 'imported'; image: ImportedImage }
+  | { kind: 'imported'; image: Picture }
   | { kind: 'existing'; from: PuzzleRecord }
 
-const newTry = (seed: number): TryRecord => ({
-  id: crypto.randomUUID(),
-  seed,
-  status: 'active',
-  startedAt: null,
-  finishedAt: null,
-  elapsedMs: 0,
-  progress: 0,
-})
+/** For the player, when a new puzzle can't be stored. */
+export const NOT_SAVED = 'The puzzle couldn’t be saved. Storage may be full; deleting old puzzles can help.'
 
 export const currentTry = (puzzle: PuzzleRecord) => puzzle.tries[puzzle.tries.length - 1]
 
@@ -58,23 +56,23 @@ export class PuzzleLibrary {
   }
 
   /** Rejects when the puzzle could not be stored, so the form can stay open. */
-  async create(title: string, source: PuzzleImage, settings: PuzzleSettings): Promise<PuzzleRecord> {
+  async create(
+    title: string,
+    source: PuzzleImage,
+    settings: PuzzleSettings,
+    background: Background = plainBackground,
+  ): Promise<PuzzleRecord> {
     const { style } = resolveStyle(settings.styleId, settings.shapeId)
+    const { width: imageWidth, height: imageHeight } =
+      source.kind === 'imported'
+        ? source.image
+        : { width: source.from.definition.imageWidth, height: source.from.definition.imageHeight }
+    const definition: PuzzleDefinition = { ...settings, version: 1, imageWidth, imageHeight }
+    const plan = style.layout.plan(definition)
     const picture =
       source.kind === 'imported'
-        ? {
-            imageId: await this.services.images.save(source.image.blob),
-            imageWidth: source.image.width,
-            imageHeight: source.image.height,
-            thumbnail: source.image.thumbnail,
-          }
-        : {
-            imageId: source.from.imageId,
-            imageWidth: source.from.imageWidth,
-            imageHeight: source.from.imageHeight,
-            thumbnail: source.from.thumbnail,
-          }
-    const plan = style.layout.plan({ ...picture, targetPieces: settings.targetPieces })
+        ? { imageId: await this.services.images.save(source.image.blob), thumbnail: source.image.thumbnail }
+        : { imageId: source.from.imageId, thumbnail: source.from.thumbnail }
     const now = Date.now()
     const puzzle: PuzzleRecord = {
       id: crypto.randomUUID(),
@@ -82,25 +80,54 @@ export class PuzzleLibrary {
       createdAt: now,
       updatedAt: now,
       ...picture,
-      settings,
+      definition,
+      background,
       pieceCount: plan.pieceCount,
       layoutLabel: plan.label,
-      tries: [newTry(settings.seed)],
+      tries: [newTry()],
     }
     await this.services.puzzles.save(puzzle)
     this.set({ puzzles: [puzzle, ...this.state.puzzles] })
     return puzzle
   }
 
-  /** Starts another try. An unfinished one stays in the history, unless it was never begun. */
-  async retry(id: string, seed: number) {
+  /** A name for another puzzle like this one. */
+  titleAfter(title: string) {
+    return numberedTitle(title, this.state.puzzles.map((p) => p.title))
+  }
+
+  /** Makes a separate puzzle with the same picture and settings, but new pieces. */
+  recut(from: PuzzleRecord) {
+    const settings = { ...from.definition, seed: randomSeed() }
+    return this.create(this.titleAfter(from.title), { kind: 'existing', from }, settings, from.background)
+  }
+
+  /** The puzzle as a file for someone else: never the tries or times. */
+  async export(id: string): Promise<File> {
+    const puzzle = this.find(id)
+    const image = puzzle && (await this.services.images.load(puzzle.imageId))
+    if (!puzzle || !image) throw new Error('Image is missing')
+    return writePuzzleFile({ title: puzzle.title, definition: puzzle.definition, background: puzzle.background, image })
+  }
+
+  /** Always adds a puzzle, and never changes one that is already here. Rejects with a PuzzleFileError for a bad file. */
+  async import(file: File): Promise<PuzzleRecord> {
+    const { title, definition, background, image } = await readPuzzleFile(file)
+    const picture = await this.services.importer.open(image).catch(() => {
+      throw new PuzzleFileError(`The picture in “${file.name}” is damaged. Ask for it to be sent again.`)
+    })
+    return this.create(this.titleAfter(title), { kind: 'imported', image: picture }, definition, background)
+  }
+
+  /** Starts another try at the same pieces. An unfinished one stays in the history, unless it was never begun. */
+  async retry(id: string) {
     const puzzle = this.find(id)
     if (!puzzle) return
     const old = currentTry(puzzle)
     const kept = puzzle.tries
       .filter((t) => t !== old || old.startedAt !== null)
       .map((t) => (t === old && t.status === 'active' ? { ...t, status: 'unfinished' as const } : t))
-    await this.write({ ...puzzle, updatedAt: Date.now(), tries: [...kept, newTry(seed)] })
+    await this.write({ ...puzzle, tries: [...kept, newTry()] })
     await this.attempt(() => this.services.progress.delete(old.id))
   }
 
@@ -109,9 +136,12 @@ export class PuzzleLibrary {
     const puzzle = this.find(id)
     const active = puzzle && currentTry(puzzle)
     if (!puzzle || active?.id !== tryId || active.status !== 'active') return
-    const tries = puzzle.tries.map((t) => (t.id === tryId ? { ...t, ...change } : t))
+    const now = { ...active, ...change }
+    const tries = puzzle.tries.map((t) => (t === active ? now : t))
+    // Looking at a puzzle also saves it. Only playing moves it up the list.
+    const played = now.elapsedMs > active.elapsedMs || now.progress !== active.progress || now.status !== active.status
     await Promise.all([
-      this.write({ ...puzzle, updatedAt: Date.now(), tries }),
+      this.write({ ...puzzle, updatedAt: played ? Date.now() : puzzle.updatedAt, tries }),
       this.attempt(() => this.services.progress.save(tryId, snapshot)),
     ])
   }
@@ -119,6 +149,11 @@ export class PuzzleLibrary {
   async rename(id: string, title: string) {
     const puzzle = this.find(id)
     if (puzzle && title.trim()) await this.write({ ...puzzle, title: title.trim() })
+  }
+
+  async setBackground(id: string, background: Background) {
+    const puzzle = this.find(id)
+    if (puzzle) await this.write({ ...puzzle, background })
   }
 
   async delete(id: string) {
@@ -129,7 +164,7 @@ export class PuzzleLibrary {
     await this.attempt(async () => {
       await this.services.puzzles.delete(id)
       await this.services.progress.delete(currentTry(puzzle).id)
-      // Duplicated puzzles share one picture.
+      // Puzzles made from one another share a picture.
       if (!puzzles.some((p) => p.imageId === puzzle.imageId)) await this.services.images.delete(puzzle.imageId)
     })
   }

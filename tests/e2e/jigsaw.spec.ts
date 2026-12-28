@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
 type Vec = { x: number; y: number }
@@ -6,6 +7,7 @@ interface Hook {
   zoom(): number
   point(id: number): Vec
   solved(id: number): Vec
+  hole(id: number): (Vec & { depth: number }) | null
 }
 const hook = <T>(page: Page, read: (h: Hook, id: number) => T, id = 0) =>
   page.evaluate(
@@ -41,6 +43,8 @@ async function setUp(page: Page, pieces: number) {
   await page.getByLabel('Choose an image').setInputFiles(await picture(page))
   await expect(page.getByLabel('Name')).toHaveValue('evening lake')
   await page.getByLabel('Number of pieces').fill(String(pieces))
+  // In a few shuffles a loose piece already lies where a group will grow, and rightly joins it.
+  await page.getByLabel('Seed', { exact: true }).fill('5')
 }
 
 async function start(page: Page, pieces: number) {
@@ -70,9 +74,19 @@ async function solve(page: Page) {
 }
 
 const progress = (page: Page) => page.getByTestId('progress')
-const openMenu = async (page: Page) => {
-  const menu = page.getByRole('button', { name: 'Open menu' })
-  if (await menu.isVisible()) await menu.click()
+const list = (page: Page) => page.getByRole('navigation')
+/** Retries, because a list that is still sliding shut looks open for a moment. */
+const openMenu = (page: Page) =>
+  expect(async () => {
+    if (!(await list(page).isVisible())) await page.getByRole('button', { name: 'Open menu' }).click({ timeout: 1000 })
+    await page.waitForTimeout(300)
+    await expect(list(page)).toBeVisible({ timeout: 1 })
+  }).toPass()
+/** Picks a puzzle the way each device does: touch closes the list, a mouse leaves it open. */
+const pick = async (page: Page, name: RegExp) => {
+  const puzzle = list(page).getByRole('button', { name })
+  if (test.info().project.name === 'mobile') await puzzle.tap()
+  else await puzzle.click()
 }
 
 test('uploads, plays to completion and records the time', async ({ page }) => {
@@ -96,7 +110,7 @@ test('progress survives a reload and opens paused', async ({ page }) => {
   await page.waitForTimeout(800)
   await page.reload()
   await openMenu(page)
-  await page.getByRole('button', { name: /evening lake/ }).click()
+  await pick(page, /evening lake/)
   await expect(page.getByTestId('paused')).toBeVisible()
   await expect(progress(page)).toContainText('33%')
   await page.getByRole('button', { name: 'Resume puzzle' }).click()
@@ -115,31 +129,37 @@ test('pausing stops the clock', async ({ page }) => {
   await expect(page.getByRole('timer')).toHaveText(stopped!)
 })
 
-test('retrying the same or a new cut keeps one puzzle and its history', async ({ page }) => {
+test('the same pieces add a try, and new pieces make a separate puzzle', async ({ page }) => {
   await start(page, 4)
   const before = await hook(page, (h) => h.point(0))
   await joinTo(page, 1, 0)
   await page.getByRole('button', { name: 'Retry puzzle' }).click()
-  await page.getByRole('button', { name: /^Same cut/ }).click()
+  await page.getByRole('button', { name: /^Same pieces/ }).click()
   await expect(progress(page)).toContainText('0%')
   await expect.poll(() => hook(page, (h) => h.point(0))).toEqual(before)
 
   await joinTo(page, 1, 0)
   await expect(progress(page)).toContainText('33%')
   await page.getByRole('button', { name: 'Retry puzzle' }).click()
-  await page.getByRole('button', { name: /^New cut/ }).click()
+  await page.getByRole('button', { name: /^New pieces/ }).click()
+  await expect(page.getByRole('heading', { name: 'evening lake 2' })).toBeVisible()
   await expect(progress(page)).toContainText('0%')
   await expect.poll(() => hook(page, (h) => h.point(0))).not.toEqual(before)
-
   await page.getByRole('button', { name: 'Tries', exact: true }).click()
-  await expect(page.getByTestId('try')).toHaveCount(3)
-  await expect(page.getByText('Unfinished, 33% joined')).toHaveCount(2)
-  await expect(page.getByText('This is a trial to decide how tries should be compared.')).toBeVisible()
-  await page.getByRole('button', { name: 'By cut' }).click()
-  await expect(page.getByRole('heading', { name: /^Cut \d/ })).toHaveCount(2)
+  await expect(page.getByTestId('try')).toHaveCount(1)
   await page.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // The original keeps its tries and the game that was under way.
   await openMenu(page)
-  await expect(page.getByRole('navigation').getByRole('listitem')).toHaveCount(1)
+  await expect(list(page).getByRole('listitem')).toHaveCount(2)
+  await pick(page, /33% joined/)
+  await expect(page.getByRole('heading', { name: 'evening lake', exact: true })).toBeVisible()
+  await expect(progress(page)).toContainText('33%')
+  await page.getByRole('button', { name: 'Resume puzzle' }).click()
+  await page.getByRole('button', { name: 'Tries', exact: true }).click()
+  await expect(page.getByTestId('try')).toHaveCount(2)
+  await expect(page.getByText('Unfinished, 33% joined')).toHaveCount(1)
+  await expect(page.getByText('In progress, 33% joined')).toHaveCount(1)
 })
 
 test('new settings start from the old ones and make a separate puzzle that survives deleting the first', async ({ page }) => {
@@ -151,6 +171,7 @@ test('new settings start from the old ones and make a separate puzzle that survi
   await page.getByRole('button', { name: /^New settings/ }).click()
 
   await expect(page.getByLabel('Seed', { exact: true })).toHaveValue(seed)
+  await expect(page.getByLabel('Name')).toHaveValue('evening lake 2')
   await expect(page.getByLabel('Number of pieces')).toHaveValue('12')
   await expect(page.getByRole('button', { name: 'Bulbous' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('Name').fill('Copy')
@@ -160,13 +181,13 @@ test('new settings start from the old ones and make a separate puzzle that survi
   await openMenu(page)
   const nav = page.getByRole('navigation')
   await expect(nav.getByRole('listitem')).toHaveCount(2)
-  await nav.getByRole('button', { name: /evening lake/ }).click()
+  await pick(page, /evening lake/)
   await openMenu(page)
   await nav.getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete puzzle' }).click()
   await openMenu(page)
   await expect(nav.getByRole('listitem')).toHaveCount(1)
-  await nav.getByRole('button', { name: /Copy/ }).click()
+  await pick(page, /Copy/)
   await expect(page.getByTestId('board')).toBeVisible()
 })
 
@@ -177,15 +198,25 @@ test('rejects files that are not images', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Start puzzle' })).toBeDisabled()
 })
 
-test('the playing surface is remembered', async ({ page }) => {
-  await start(page, 4)
-  await page.getByRole('button', { name: 'Playing surface' }).click()
+test('each puzzle keeps its own background', async ({ page }) => {
+  await setUp(page, 4)
+  await page.getByRole('button', { name: 'Oak' }).click()
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await page.getByRole('button', { name: 'Play settings' }).click()
+  await expect(page.getByRole('button', { name: 'Oak' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Navy' }).click()
   await page.getByRole('button', { name: 'Wood' }).click()
+  await page.waitForTimeout(300)
+
+  await setUp(page, 4)
+  await page.getByLabel('Name').fill('second')
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await page.getByRole('button', { name: 'Play settings' }).click()
+  await expect(page.getByRole('button', { name: 'Match theme' })).toHaveAttribute('aria-pressed', 'true')
   await page.reload()
   await openMenu(page)
-  await page.getByRole('button', { name: /evening lake/ }).click()
-  await page.getByRole('button', { name: 'Playing surface' }).click()
+  await pick(page, /evening lake/)
+  await page.getByRole('button', { name: 'Play settings' }).click()
   await expect(page.getByRole('button', { name: 'Navy' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: 'Wood' })).toHaveAttribute('aria-pressed', 'true')
 })
@@ -231,4 +262,318 @@ test('500 pieces stay smooth while dragging', async ({ page }) => {
   test.info().annotations.push({ type: 'median frame', description: `${median.toFixed(1)}ms` })
   console.log(`median frame ${median.toFixed(1)}ms`)
   expect(median).toBeLessThan(50)
+})
+
+test('the puzzle list stays open until you click away from it, and keeps its order', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse only')
+  for (const name of ['First', 'Second']) {
+    await setUp(page, 4)
+    await page.getByLabel('Name').fill(name)
+    await page.getByRole('button', { name: 'Start puzzle' }).click()
+    await expect(page.getByTestId('board')).toBeVisible()
+    await joinTo(page, 1, 0)
+    await expect(progress(page)).toContainText('33%')
+    await page.waitForTimeout(600)
+  }
+  await expect(list(page)).toBeHidden()
+  const board = await page.getByTestId('board').boundingBox()
+  await openMenu(page)
+  for (const name of ['First', 'Second', 'First']) {
+    await pick(page, new RegExp(name))
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await page.waitForTimeout(600)
+    await expect(list(page)).toBeVisible()
+    await expect(list(page).getByRole('listitem').first()).toContainText('Second')
+  }
+  expect(await page.getByTestId('board').boundingBox()).toEqual(board)
+  await page.mouse.move(900, 400)
+  await page.waitForTimeout(800)
+  await expect(list(page)).toBeVisible()
+  await list(page).getByRole('button', { name: 'Rename' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await expect(list(page)).toBeVisible()
+  await page.mouse.click(900, 400)
+  await expect(list(page)).toBeHidden()
+})
+
+test('on touch, picking a puzzle closes the list', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only')
+  await start(page, 4)
+  await page.getByRole('button', { name: 'Open menu' }).tap()
+  await expect(list(page)).toBeVisible()
+  await pick(page, /evening lake/)
+  await expect(list(page)).toBeHidden()
+})
+
+test('a hole drags its own piece, or the one showing through', async ({ page }) => {
+  await start(page, 12)
+  const zoom = await hook(page, (h) => h.zoom())
+  const total = await hook(page, (h) => h.pieces)
+  const holes = await Promise.all(Array.from({ length: total }, (_, id) => hook(page, (h, i) => h.hole(i), id)))
+  const top = holes.findIndex((h) => h && h.depth > 6)
+  const under = top === 0 ? total - 1 : 0
+  const at = (id: number) => hook(page, (h, i) => h.point(i), id)
+  const drag = async (from: Vec, to: Vec) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 5 })
+    await page.mouse.up()
+  }
+  // Lay the first piece's hole over the middle of the other piece.
+  const target = await at(under)
+  const offset = { x: holes[top]!.x * zoom, y: holes[top]!.y * zoom }
+  await drag(await at(top), { x: target.x - offset.x, y: target.y - offset.y })
+
+  await drag(target, { x: target.x + 15, y: target.y + 15 })
+  expect((await at(top)).x).toBeCloseTo(target.x - offset.x + 15, 0)
+  expect((await at(under)).x).toBeCloseTo(target.x, 0)
+  await drag({ x: target.x + 15, y: target.y + 15 }, target)
+
+  await page.getByRole('button', { name: 'Play settings' }).click()
+  await page.getByRole('button', { name: 'Piece you can see' }).click()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await drag(target, { x: target.x + 15, y: target.y + 15 })
+  expect((await at(top)).x).toBeCloseTo(target.x - offset.x, 0)
+  expect((await at(under)).x).toBeCloseTo(target.x + 15, 0)
+})
+
+test('tests can be switched while playing, and explain themselves', async ({ page }) => {
+  await start(page, 4)
+  await joinTo(page, 1, 0)
+  await page.getByRole('button', { name: 'Tests', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Tests' })
+  await expect(panel.getByText('What is this testing?')).toHaveCount(2)
+  const pixels = () => page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid=board]')!.toDataURL())
+  const seen = new Set<string>()
+  for (const [group, names] of [['Seams between joined pieces', ['Full', 'Faint', 'None']], ['Bevel strength', ['Sharp', 'Softer', 'Soft']]] as const) {
+    for (const name of names) {
+      const option = panel.getByRole('group', { name: group }).getByRole('button', { name, exact: true })
+      await option.click()
+      await expect(option).toHaveAttribute('aria-pressed', 'true')
+      await page.waitForTimeout(100)
+      seen.add(await pixels())
+    }
+  }
+  expect(seen.size).toBe(5) // The last bevel is the one it started with, so it repeats a picture.
+  await page.reload()
+  await openMenu(page)
+  await pick(page, /evening lake/)
+  await page.getByRole('button', { name: 'Tests', exact: true }).click()
+  await expect(panel.getByRole('button', { name: 'None' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('seams and bevels never cover the middle of a joined piece', async ({ page }) => {
+  await start(page, 12)
+  for (const id of [1, 2, 5, 4]) await joinTo(page, id, id === 5 ? 1 : id === 4 ? 0 : id - 1)
+  await expect(progress(page)).toContainText('36%')
+  await page.waitForTimeout(500) // Lets the flash fade.
+  await page.getByRole('button', { name: 'Tests', exact: true }).click()
+  const middles = async () => {
+    const points = await Promise.all([0, 1, 2, 4, 5].map((id) => hook(page, (h, i) => h.point(i), id)))
+    return page.evaluate((at) => {
+      const board = document.querySelector<HTMLCanvasElement>('[data-testid=board]')!
+      const box = board.getBoundingClientRect()
+      const scale = board.width / box.width
+      const ctx = board.getContext('2d')!
+      return at.flatMap((p) => [...ctx.getImageData((p.x - box.x) * scale, (p.y - box.y) * scale, 1, 1).data])
+    }, points)
+  }
+  await page.getByRole('button', { name: 'Full', exact: true }).click()
+  await page.getByRole('button', { name: 'Sharp', exact: true }).click()
+  await page.waitForTimeout(100)
+  const expected = await middles()
+  for (const bevel of ['Sharp', 'Soft', 'Softer']) {
+    for (const seams of ['Full', 'Faint', 'None']) {
+      await page.getByRole('button', { name: bevel, exact: true }).click()
+      await page.getByRole('button', { name: seams, exact: true }).click()
+      await page.waitForTimeout(100)
+      const seen = await middles()
+      seen.forEach((v, i) => expect(Math.abs(v - expected[i]), `${bevel}, ${seams}`).toBeLessThan(12))
+    }
+  }
+})
+
+test('puzzles stored in older formats still open where they were left, one per cut', async ({ page }) => {
+  await start(page, 4)
+  await joinTo(page, 1, 0)
+  await expect(progress(page)).toContainText('33%')
+  await page.waitForTimeout(800)
+  await page.goto('/favicon.svg') // Leaves the app, so it can't save over the change.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done, fail) => {
+        const open = indexedDB.open('jigsaw', 1)
+        open.onsuccess = () => {
+          const tx = open.result.transaction('puzzles', 'readwrite')
+          const store = tx.objectStore('puzzles')
+          store.getAll().onsuccess = (e) => {
+            const { definition, tries, ...rest } = (e.target as IDBRequest).result[0]
+            const { version: _, imageWidth, imageHeight, ...settings } = definition
+            const current = { ...tries[0], seed: settings.seed }
+            const earlier = { ...current, id: 'earlier', seed: 77, status: 'completed' }
+            store.put({ ...rest, settings, imageWidth, imageHeight, tries: [earlier, current] })
+          }
+          tx.oncomplete = () => done()
+          tx.onerror = () => fail(tx.error)
+        }
+      }),
+  )
+  await page.goto('/')
+  await openMenu(page)
+  await expect(list(page).getByRole('listitem')).toHaveCount(2)
+  await page.reload() // The split is stored, so it doesn't happen twice.
+  await openMenu(page)
+  await expect(list(page).getByRole('listitem')).toHaveCount(2)
+  await pick(page, /33% joined/)
+  await expect(progress(page)).toContainText('33%')
+  await page.getByRole('button', { name: 'Resume puzzle' }).click()
+  await solve(page)
+  await expect(page.getByRole('dialog', { name: 'Puzzle complete' })).toBeVisible()
+})
+
+type Upload = { name: string; mimeType: string; buffer: Buffer }
+async function importFile(page: Page, file: Upload) {
+  const chooser = page.waitForEvent('filechooser')
+  await list(page).getByRole('button', { name: 'More ways to add a puzzle' }).click()
+  await list(page).getByRole('menuitem', { name: 'Import puzzle' }).click()
+  await (await chooser).setFiles(file)
+}
+
+test('the menu beside New puzzle closes on Escape or a click elsewhere, and leaves the list open', async ({ page }) => {
+  await start(page, 4)
+  await openMenu(page)
+  const arrow = list(page).getByRole('button', { name: 'More ways to add a puzzle' })
+  const item = list(page).getByRole('menuitem', { name: 'Import puzzle' })
+  await arrow.click()
+  await expect(item).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(item).toBeHidden()
+  await expect(arrow).toBeFocused()
+  await arrow.click()
+  await list(page).getByRole('button', { name: 'Export' }).hover()
+  await page.mouse.move(100, 500)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(item).toBeHidden()
+  await expect(list(page)).toBeVisible()
+})
+
+/** Exports the open puzzle and returns the file that was downloaded. */
+async function exported(page: Page) {
+  await openMenu(page)
+  const download = page.waitForEvent('download')
+  await list(page).getByRole('button', { name: 'Export' }).click()
+  const file = await download
+  return { name: file.suggestedFilename(), mimeType: '', buffer: await readFile(await file.path()) }
+}
+
+test('an exported puzzle opens elsewhere with the same pieces and no history', async ({ page, browser }) => {
+  await start(page, 12)
+  const layout = () => page.evaluate(() => [0, 5, 11].map((id) => (window as never as { __jigsaw: Hook }).__jigsaw.point(id)))
+  const before = await layout()
+  await joinTo(page, 1, 0)
+  await expect(progress(page)).toContainText('9%')
+  const file = await exported(page)
+  expect(file.name).toBe('evening lake.jigsaw')
+
+  const { viewport, isMobile, hasTouch, deviceScaleFactor, baseURL } = test.info().project.use
+  const elsewhere = await browser.newContext({ viewport, isMobile, hasTouch, deviceScaleFactor, baseURL })
+  const other = await elsewhere.newPage()
+  await other.goto('/')
+  await openMenu(other)
+  await importFile(other, file)
+  await expect(other.getByRole('heading', { name: 'evening lake', exact: true })).toBeVisible()
+  await expect(progress(other)).toContainText('0% of 12')
+  await expect(other.getByRole('timer')).toHaveText('0:00')
+  await expect(other.getByTestId('board')).toBeVisible()
+  expect(await other.evaluate(() => [0, 5, 11].map((id) => (window as never as { __jigsaw: Hook }).__jigsaw.point(id)))).toEqual(before)
+
+  // A second import is another puzzle, not a replacement.
+  await openMenu(other)
+  await importFile(other, file)
+  await expect(other.getByRole('heading', { name: 'evening lake 2' })).toBeVisible()
+  await elsewhere.close()
+})
+
+test('a puzzle file dropped on the new game screen is imported, and by its extension only', async ({ page }) => {
+  await start(page, 4)
+  const file = await exported(page)
+  await list(page).getByRole('button', { name: 'New puzzle' }).click()
+  const drop = async (name: string) => {
+    const data = await page.evaluateHandle(
+      ([base64, fileName]) => {
+        const transfer = new DataTransfer()
+        transfer.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], fileName, { type: fileName.endsWith('jpg') ? 'image/jpeg' : '' }))
+        return transfer
+      },
+      [file.buffer.toString('base64'), name] as const,
+    )
+    await page.getByText('Choose an image', { exact: true }).dispatchEvent('drop', { dataTransfer: data })
+  }
+  await drop('lake.jpg')
+  await expect(page.getByLabel('Name')).toHaveValue('lake')
+  await expect(page.getByRole('button', { name: 'Start puzzle' })).toBeEnabled()
+  await page.goto('/')
+  await drop('lake.jigsaw')
+  await expect(page.getByRole('heading', { name: 'evening lake 2' })).toBeVisible()
+  await expect(page.getByTestId('board')).toBeVisible()
+})
+
+test('files that can’t be imported say why', async ({ page }) => {
+  await page.goto('/')
+  await openMenu(page)
+  await importFile(page, { name: 'lake.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') })
+  await expect(page.getByRole('dialog', { name: 'Puzzle not imported' })).toContainText('ends in .jigsaw')
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await importFile(page, { name: 'lake.jigsaw', mimeType: '', buffer: Buffer.from('x') })
+  await expect(page.getByRole('dialog', { name: 'Puzzle not imported' })).toContainText('damaged')
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(list(page).getByRole('listitem')).toHaveText('Puzzles you make are kept here, on this device.')
+})
+
+test('phones that can share files get the share menu', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only')
+  await page.addInitScript(() => {
+    Object.assign(navigator, {
+      canShare: () => true,
+      share: async ({ files }: { files: File[] }) => void Object.assign(window, { shared: files[0].name }),
+    })
+  })
+  await start(page, 4)
+  await openMenu(page)
+  await list(page).getByRole('button', { name: 'Export' }).tap()
+  await expect.poll(() => page.evaluate(() => (window as never as { shared?: string }).shared)).toBe('evening lake.jigsaw')
+})
+
+test('shape variance moves the settings behind it, which can still be tuned', async ({ page }) => {
+  await setUp(page, 12)
+  const variance = page.getByLabel('Shape variance')
+  const sweep = page.getByLabel('Edge sweep')
+  await expect(sweep).toBeHidden()
+  await variance.fill('0')
+  await page.getByText('Fine-tune the variance').click()
+  await expect(sweep).toHaveValue('0')
+  await variance.fill('1')
+  await expect(sweep).toHaveValue('0.15')
+  await expect(page.getByLabel('Connector lean')).toHaveValue('18')
+  await sweep.fill('0')
+  await expect.poll(async () => Number(await variance.inputValue())).toBeLessThan(0.9)
+  await expect(page.getByLabel('Connector lean')).toHaveValue('18')
+  await page.getByRole('button', { name: 'Random', exact: true }).click()
+  await expect(variance).toHaveValue('1')
+  await page.getByRole('button', { name: 'Start puzzle' }).click()
+  await expect(page.getByTestId('board')).toBeVisible()
+})
+
+test('the image prompt stays clear of the piece and the form', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Random', exact: true }).click()
+  const box = async (text: string) => (await page.getByText(text, { exact: true }).boundingBox())!
+  const piece = (await page.locator('section svg').boundingBox())!
+  const title = await box('Choose an image')
+  const hint = await box('or drop one here, or a .jigsaw file')
+  const area = (await page.locator('section').boundingBox())!
+  expect(title.y).toBeGreaterThanOrEqual(piece.y + piece.height)
+  expect(piece.y).toBeGreaterThanOrEqual(area.y)
+  expect(hint.y + hint.height).toBeLessThanOrEqual(area.y + area.height)
 })

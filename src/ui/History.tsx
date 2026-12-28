@@ -1,7 +1,6 @@
-import { useApp } from '../app/context'
 import type { PuzzleRecord, TryRecord } from '../services/contracts'
-import { bestTry, changeFromPrevious, formatTime, groupByCut } from '../core/tries'
-import { Dialog, Segmented } from './kit'
+import { bestTry, changeFromPrevious, formatTime } from '../core/tries'
+import { Dialog } from './kit'
 
 function change(ms: number | null) {
   if (ms === null) return null
@@ -10,11 +9,7 @@ function change(ms: number | null) {
   return `${formatTime(Math.abs(seconds) * 1000)} ${seconds < 0 ? 'faster' : 'slower'}`
 }
 
-function TryList({ tries, all, cutLabel }: {
-  tries: readonly TryRecord[]
-  all: readonly TryRecord[]
-  cutLabel?: (seed: number) => string | undefined
-}) {
+function TryList({ tries }: { tries: readonly TryRecord[] }) {
   const best = bestTry(tries)
   return (
     <ul className="divide-y divide-line">
@@ -23,10 +18,7 @@ function TryList({ tries, all, cutLabel }: {
         return (
           <li key={t.id} className="flex items-baseline justify-between gap-4 py-2.5" data-testid="try">
             <div className="min-w-0">
-              <p className="font-medium">
-                Try {all.indexOf(t) + 1}
-                {cutLabel && <span className="ml-2 text-sm font-normal text-muted">{cutLabel(t.seed)}</span>}
-              </p>
+              <p className="font-medium">Try {tries.indexOf(t) + 1}</p>
               <p className="text-sm text-muted">
                 {t.startedAt
                   ? new Date(t.startedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -51,61 +43,9 @@ function TryList({ tries, all, cutLabel }: {
   )
 }
 
-/** Remove this, and the losing view, once the comparison is decided. */
-const ComparisonNote = () => (
-  <details open className="mt-3 rounded-lg border border-line px-3 py-2 text-sm text-muted">
-    <summary className="font-medium text-ink">Why are there two views?</summary>
-    <p className="mt-2">
-      This is a trial to decide how tries should be compared. Replaying the same cut can get quicker just because you
-      remember the pieces, while a new cut tests you afresh.
-    </p>
-    <ul className="mt-2 list-disc space-y-1 pl-5">
-      <li>
-        <strong className="font-medium text-ink">All together</strong> has one best time for the puzzle. It’s simpler,
-        but mixes remembered cuts with new ones.
-      </li>
-      <li>
-        <strong className="font-medium text-ink">By cut</strong> has a best time for each cut. It’s fairer, but there’s
-        more to read and less history in each list.
-      </li>
-    </ul>
-    <p className="mt-2">Play a few tries of each kind, then keep the view that better shows whether you’re improving.</p>
-  </details>
+export const HistoryDialog = ({ puzzle, onClose }: { puzzle: PuzzleRecord; onClose(): void }) => (
+  <Dialog title="Tries" onClose={onClose}>
+    <p className="text-sm text-muted">Every try uses exactly the same pieces, so you can compare the times.</p>
+    <TryList tries={puzzle.tries} />
+  </Dialog>
 )
-
-export function HistoryDialog({ puzzle, onClose }: { puzzle: PuzzleRecord; onClose(): void }) {
-  const { preferences, setPreferences } = useApp()
-  const cuts = groupByCut(puzzle.tries)
-  const label = (seed: number) => cuts.find((c) => c.seed === seed)?.label
-  return (
-    <Dialog title="Tries" onClose={onClose}>
-      <Segmented
-        label="Compare"
-        value={preferences.historyView}
-        options={[
-          { value: 'all', label: 'All together' },
-          { value: 'by-cut', label: 'By cut' },
-        ]}
-        onChange={(historyView) => setPreferences({ historyView })}
-      />
-      <ComparisonNote />
-      <div className="mt-3">
-        {preferences.historyView === 'all' ? (
-          <TryList tries={puzzle.tries} all={puzzle.tries} cutLabel={label} />
-        ) : (
-          [...cuts].reverse().map((c) => (
-            <section key={c.seed} className="mb-4">
-              <h3 className="flex justify-between rounded-lg bg-hover px-3 py-2 font-medium">
-                {c.label}
-                <span className="text-sm font-normal text-muted">Seed {c.seed}</span>
-              </h3>
-              <div className="px-3">
-                <TryList tries={c.tries} all={puzzle.tries} />
-              </div>
-            </section>
-          ))
-        )}
-      </div>
-    </Dialog>
-  )
-}

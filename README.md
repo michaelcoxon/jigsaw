@@ -24,10 +24,15 @@ The UI depends on two contract files, never on concrete implementations.
 `Assembly` (which pieces are joined) is generic over a pose, so it can be reused by a 3D style. The setup form currently
 uses the first style and shape; it needs a picker once there is more than one.
 
-Saved puzzles store a seed and settings, not outlines. Changing how an existing shape or layout is generated therefore
-changes puzzles already saved with it. Add a new id instead.
+Saved puzzles store a `PuzzleDefinition` (seed, settings and picture size), not outlines, so an existing definition must
+always cut the same pieces. Extend a shape by adding settings with a `whenMissing` value that matches how it behaved before.
+
+**Sharing puzzles**
+
+"Export" saves a `.jigsaw` file: a JPEG with the puzzle's name, settings, seed and background embedded, and no tries or times. "Import
+puzzle" (in the menu beside "New puzzle"), or dropping the file on the new game screen, recreates exactly the same pieces. See `src/app/puzzleFile.ts`.
 
 **Storage and devices: `src/services/contracts.ts`**
 
-`PuzzleRepository`, `ImageStore`, `ProgressStore`, `PreferencesStore`, `ImageImporter` and `SoundPlayer`. All storage is
+`PuzzleRepository`, `ImageStore`, `ProgressStore`, `PreferencesStore`, `ImageImporter`, `FileSender` and `SoundPlayer`. All storage is
 async and uses JSON records with UUIDs. To add a back end, implement these and swap them in `src/services/index.ts`.

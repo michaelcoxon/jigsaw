@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 const icons = {
   menu: 'M4 7h16M4 12h16M4 17h16',
@@ -11,11 +11,13 @@ const icons = {
   sound: 'M5 10v4h3l4 4V6L8 10zM16 9.5a4 4 0 010 5M18.5 7a8 8 0 010 10',
   muted: 'M5 10v4h3l4 4V6L8 10zM16 10l5 5M21 10l-5 5',
   surface: 'M12 4a8 8 0 1 0 0 16c1.5 0 2-1 1.5-2-.6-1.4.3-2.5 1.7-2.5H17a3 3 0 0 0 3-3C20 7.5 16.5 4 12 4zM8 11h.01M11 8h.01M15.5 9h.01',
+  sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+  flask: 'M9 4h6M10 4v6l-5 8.5c-.5 1 0 1.5 1 1.5h12c1 0 1.500-.5 1-1.500L14 10V4M7.500 15h9',
   retry: 'M5 12a7 7 0 107-7H7M10 2L7 5l3 3',
   history: 'M5 20V11M12 20V5M19 20v-6',
   fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
-  edit: 'M5 19l1-4L16 5l3 3L9 18z',
-  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+  down: 'M7 10l5 5 5-5',
+  import: 'M12 4v10M8 10.500l4 4 4-4M5 19h14',
   dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01',
 } as const
 
@@ -27,7 +29,7 @@ export const Icon = ({ name }: { name: IconName }) => (
   </svg>
 )
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }
 
 export const IconButton = ({ icon, label, className = '', ...rest }: ButtonProps & { icon: IconName; label: string }) => (
   <button
@@ -54,6 +56,81 @@ export const Button = ({ look = 'plain', className = '', ...rest }: ButtonProps 
     {...rest}
   />
 )
+
+/** A main action, with related ones in a menu behind the arrow. */
+export function SplitButton({ menuLabel, items, className = '', ...main }: ButtonProps & {
+  menuLabel: string
+  items: readonly { icon: IconName; label: string; onSelect(): void }[]
+}) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const arrow = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    menu.current!.querySelector('button')!.focus()
+    const onDown = (e: PointerEvent) => !root.current!.contains(e.target as Node) && setOpen(false)
+    addEventListener('pointerdown', onDown)
+    return () => removeEventListener('pointerdown', onDown)
+  }, [open])
+
+  return (
+    <div
+      ref={root}
+      className={`relative flex ${className}`}
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+      onKeyDown={(e) => {
+        if (!open) return
+        if (e.key === 'Escape') {
+          // Closes only the menu, not whatever it sits in.
+          e.stopPropagation()
+          setOpen(false)
+          arrow.current!.focus()
+        }
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+        if (step) {
+          e.preventDefault()
+          const all = [...menu.current!.querySelectorAll('button')]
+          const at = all.indexOf(document.activeElement as HTMLButtonElement)
+          all[(at + step + all.length) % all.length].focus()
+        }
+      }}
+    >
+      <Button {...main} className="flex-1 !justify-start rounded-r-none" />
+      <Button
+        ref={arrow}
+        aria-label={menuLabel}
+        title={menuLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="rounded-l-none border-l border-line !px-2.5"
+      >
+        <Icon name="down" />
+      </Button>
+      {open && (
+        <div ref={menu} role="menu" aria-label={menuLabel} className="absolute inset-x-0 top-full z-10 mt-1 rounded-lg border border-line bg-raised p-1 shadow-lg">
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false)
+                item.onSelect()
+              }}
+              className="flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left font-medium hover:bg-hover"
+            >
+              <Icon name={item.icon} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** A set of options where one is chosen. */
 export function Segmented<T extends string>({ label, value, options, onChange }: {

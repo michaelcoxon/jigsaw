@@ -3,7 +3,7 @@
  * records are plain JSON with UUID ids, so an HTTP implementation can replace
  * the browser one in `createServices` without touching the UI or the game.
  */
-import type { GameSnapshot, ShapeValues } from '../core/contracts'
+import type { GameSnapshot, PlayOptions, ShapeValues } from '../core/contracts'
 
 export interface PuzzleSettings {
   styleId: string
@@ -13,11 +13,22 @@ export interface PuzzleSettings {
   seed: number
 }
 
+/**
+ * Everything needed to cut the same pieces again from the same picture, in one
+ * self-contained JSON object. The picture itself is stored separately.
+ */
+export interface PuzzleDefinition extends PuzzleSettings {
+  /** The format of this object, not of the cutting code. */
+  version: 1
+  /** The grid follows the picture's proportions. */
+  imageWidth: number
+  imageHeight: number
+}
+
 export type TryStatus = 'active' | 'unfinished' | 'completed'
 
 export interface TryRecord {
   id: string
-  seed: number
   status: TryStatus
   /** Epoch milliseconds. Null until the first piece is moved. */
   startedAt: number | null
@@ -28,17 +39,25 @@ export interface TryRecord {
   progress: number
 }
 
+/** What the pieces lie on. */
+export interface Background {
+  /** Null follows the system theme. Otherwise #rrggbb. */
+  color: string | null
+  texture: 'plain' | 'felt' | 'wood'
+}
+
+/** One picture and one cut. Once made, only its name, background and tries change. */
 export interface PuzzleRecord {
   id: string
   title: string
   createdAt: number
+  /** When it was last actually played. Orders the list. */
   updatedAt: number
   imageId: string
-  imageWidth: number
-  imageHeight: number
   /** Small data URL, so the list needs no extra requests. */
   thumbnail: string
-  settings: PuzzleSettings
+  readonly definition: PuzzleDefinition
+  background: Background
   pieceCount: number
   layoutLabel: string
   /** Oldest first. The last one is the current try. */
@@ -64,16 +83,9 @@ export interface ProgressStore {
   delete(tryId: string): Promise<void>
 }
 
-export type SurfaceTexture = 'plain' | 'felt' | 'wood'
-
-export interface Preferences {
-  /** Null follows the system theme. */
-  surfaceColor: string | null
-  surfaceTexture: SurfaceTexture
+export interface Preferences extends PlayOptions {
   muted: boolean
   showReference: boolean
-  /** The two history layouts being compared. */
-  historyView: 'all' | 'by-cut'
 }
 
 export interface PreferencesStore {
@@ -81,18 +93,28 @@ export interface PreferencesStore {
   save(preferences: Preferences): Promise<void>
 }
 
-export interface ImportedImage {
+export interface Picture {
   blob: Blob
-  bitmap: ImageBitmap
   width: number
   height: number
   thumbnail: string
+}
+
+export interface ImportedImage extends Picture {
+  bitmap: ImageBitmap
   suggestedTitle: string
 }
 
 export interface ImageImporter {
   /** Rejects with a message that can be shown to the player. */
   import(file: File): Promise<ImportedImage>
+  /** Opens a picture that is already in the app's own format, without recompressing it. */
+  open(blob: Blob): Promise<Picture>
+}
+
+export interface FileSender {
+  /** Hands a file to the player: the share menu on phones where that works, otherwise a download. */
+  send(file: File): Promise<void>
 }
 
 export interface SoundPlayer {
@@ -107,4 +129,5 @@ export interface Services {
   preferences: PreferencesStore
   importer: ImageImporter
   sound: SoundPlayer
+  files: FileSender
 }

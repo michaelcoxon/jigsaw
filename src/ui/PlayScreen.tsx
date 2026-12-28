@@ -1,29 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApp } from '../app/context'
-import { currentTry } from '../app/library'
+import { currentTry, NOT_SAVED } from '../app/library'
 import { Stopwatch } from '../app/stopwatch'
-import type { Game } from '../core/contracts'
-import { randomSeed } from '../core/rng'
+import type { Game, PlayOptions } from '../core/contracts'
 import { bestTry, formatTime } from '../core/tries'
 import type { PuzzleRecord, TryRecord } from '../services/contracts'
 import { resolveStyle } from '../styles/registry'
+import { backgroundStyle } from './background'
 import { HistoryDialog } from './History'
 import { Button, Dialog, Icon, IconButton } from './kit'
+import { PlaySettingsDialog } from './PlaySettingsDialog'
 import { RetryDialog } from './RetryDialog'
-import { surfaceStyle } from './surface'
-import { SurfaceDialog } from './SurfaceDialog'
+import { TrialsPanel } from './TrialsPanel'
 
 const SAVE_DELAY = 400
 const TIME_SAVE_INTERVAL = 10_000
 
 interface Props {
   puzzle: PuzzleRecord
+  trialsOpen: boolean
+  onTrials(open: boolean): void
   onMenu(): void
+  onOpen(id: string): void
   onNewSettings(puzzle: PuzzleRecord): void
 }
 
 /** Mount with the try's id as key: each try gets a fresh game and stopwatch. */
-export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
+export function PlayScreen({ puzzle, trialsOpen, onTrials, onMenu, onOpen, onNewSettings }: Props) {
   const { services, library, preferences, setPreferences } = useApp()
   const current = currentTry(puzzle)
   const [initial] = useState({ puzzle, attempt: current })
@@ -32,6 +35,8 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
   const game = useRef<Game | null>(null)
   const startedAt = useRef(initial.attempt.startedAt)
   const muted = useRef(preferences.muted)
+  const { holes, seams, bevel } = preferences
+  const options = useRef<PlayOptions>({ holes, seams, bevel })
 
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState<string | null>(null)
@@ -42,12 +47,17 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
   const [progress, setProgress] = useState(initial.attempt.progress)
   const [elapsed, setElapsed] = useState(initial.attempt.elapsedMs)
   const [bigReference, setBigReference] = useState(false)
-  const [dialog, setDialog] = useState<'retry' | 'tries' | 'surface' | 'won' | null>(null)
+  const [dialog, setDialog] = useState<'retry' | 'tries' | 'settings' | 'won' | 'failed' | null>(null)
   const complete = current.status === 'completed'
 
   useEffect(() => {
     muted.current = preferences.muted
   }, [preferences.muted])
+
+  useEffect(() => {
+    options.current = { holes, seams, bevel }
+    game.current?.setOptions(options.current)
+  }, [holes, seams, bevel])
 
   const persist = useCallback(
     async (extra: Partial<TryRecord> = {}) => {
@@ -65,32 +75,34 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
   useEffect(() => {
     let stale = false
     let url: string | null = null
+    let image: ImageBitmap | null = null
     let saveTimer = 0
-    const { settings, imageId } = initial.puzzle
+    const { definition, imageId } = initial.puzzle
     const { attempt } = initial
 
     async function start() {
-      const { style, shape } = resolveStyle(settings.styleId, settings.shapeId)
+      const { style, shape } = resolveStyle(definition.styleId, definition.shapeId)
       const [blob, snapshot] = await Promise.all([services.images.load(imageId), services.progress.load(attempt.id)])
       if (!blob) throw new Error('Image is missing')
-      const image = await createImageBitmap(blob)
-      if (stale) return
+      image = await createImageBitmap(blob)
+      if (stale) return image.close()
       url = URL.createObjectURL(blob)
       setImageUrl(url)
       const cut = style.layout.cut({
-        imageWidth: initial.puzzle.imageWidth,
-        imageHeight: initial.puzzle.imageHeight,
-        targetPieces: settings.targetPieces,
-        seed: attempt.seed,
+        imageWidth: definition.imageWidth,
+        imageHeight: definition.imageHeight,
+        targetPieces: definition.targetPieces,
+        seed: definition.seed,
         shape,
-        values: settings.shapeValues,
+        values: definition.shapeValues,
       })
       game.current = style.createGame({
         host: host.current!,
         image,
         cut,
-        seed: attempt.seed,
+        seed: definition.seed,
         snapshot,
+        options: options.current,
         events: {
           onMove() {
             if (startedAt.current !== null) return
@@ -115,7 +127,6 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
           },
         },
       })
-      image.close()
       setLoading(false)
     }
 
@@ -130,6 +141,7 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
       void persist()
       game.current?.dispose()
       game.current = null
+      image?.close()
       if (url) URL.revokeObjectURL(url)
     }
   }, [initial, services, persist, watch])
@@ -166,9 +178,18 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
     setDialog('retry')
   }
 
-  async function retry(seed: number) {
+  async function retry() {
     await persist()
-    await library.retry(puzzle.id, seed)
+    await library.retry(puzzle.id)
+  }
+
+  async function recut() {
+    try {
+      onOpen((await library.recut(puzzle)).id)
+    } catch (error) {
+      console.error(error)
+      setDialog('failed')
+    }
   }
 
   const finishedTries = puzzle.tries.filter((t) => t.status === 'completed')
@@ -177,7 +198,7 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-1 border-b border-line bg-panel px-2 py-1.5">
-        <IconButton icon="menu" label="Open menu" onClick={onMenu} className="md:hidden" />
+        <IconButton icon="menu" label="Open menu" onClick={onMenu} />
         <div className="min-w-0 flex-1 px-2">
           <h1 className="truncate font-semibold">{puzzle.title}</h1>
           <p className="text-sm text-muted" data-testid="progress">
@@ -196,20 +217,21 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
         />
         <div className="flex w-full justify-between sm:w-auto sm:border-l sm:border-line sm:pl-1">
           <IconButton icon="image" label="Show picture" aria-pressed={preferences.showReference} onClick={() => setPreferences({ showReference: !preferences.showReference })} />
-          <IconButton icon="surface" label="Playing surface" onClick={() => setDialog('surface')} />
+          <IconButton icon="sliders" label="Play settings" onClick={() => setDialog('settings')} />
           <IconButton icon={preferences.muted ? 'muted' : 'sound'} label={preferences.muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => setPreferences({ muted: !preferences.muted })} />
           <IconButton icon="history" label="Tries" onClick={() => setDialog('tries')} />
+          <IconButton icon="flask" label="Tests" aria-pressed={trialsOpen} onClick={() => onTrials(!trialsOpen)} />
           <IconButton icon="retry" label="Retry puzzle" onClick={openRetry} />
         </div>
       </header>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden" style={surfaceStyle(preferences)}>
+      <div className="relative min-h-0 flex-1 overflow-hidden" style={backgroundStyle(puzzle.background)}>
         <div ref={host} className="absolute inset-0" inert={paused} />
         {loading && !failure && <p className="absolute inset-0 grid place-items-center">Cutting the pieces…</p>}
         {failure && <p role="alert" className="absolute inset-0 grid place-items-center p-8 text-center">{failure}</p>}
 
         {!paused && !loading && (
-          <div className="absolute right-3 bottom-3 flex flex-col rounded-xl bg-raised p-1 shadow-md">
+          <div className={`absolute right-3 flex flex-col rounded-xl bg-raised p-1 shadow-md ${trialsOpen ? 'bottom-[calc(50%+0.75rem)] md:right-[20.75rem] md:bottom-3' : 'bottom-3'}`}>
             <IconButton icon="plus" label="Zoom in" onClick={() => game.current?.zoomBy(1.35)} />
             <IconButton icon="minus" label="Zoom out" onClick={() => game.current?.zoomBy(1 / 1.35)} />
             <IconButton icon="fit" label="Show all pieces" onClick={() => game.current?.fit()} />
@@ -220,7 +242,7 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
             type="button"
             aria-label={bigReference ? 'Shrink picture' : 'Enlarge picture'}
             onClick={() => setBigReference(!bigReference)}
-            className="absolute bottom-3 left-3 rounded-lg bg-raised p-1.5 shadow-md"
+            className={`absolute left-3 rounded-lg bg-raised p-1.5 shadow-md ${trialsOpen ? 'bottom-[calc(50%+0.75rem)] md:bottom-3' : 'bottom-3'}`}
           >
             <img src={imageUrl} alt="The finished picture" className={bigReference ? 'max-h-[60vh] max-w-[70vw] md:max-w-[45vw]' : 'max-h-32 max-w-40'} />
           </button>
@@ -237,18 +259,24 @@ export function PlayScreen({ puzzle, onMenu, onNewSettings }: Props) {
             </div>
           </div>
         )}
+        {trialsOpen && <TrialsPanel onClose={() => onTrials(false)} />}
       </div>
 
       {dialog === 'tries' && <HistoryDialog puzzle={puzzle} onClose={() => setDialog(null)} />}
-      {dialog === 'surface' && <SurfaceDialog onClose={() => setDialog(null)} />}
+      {dialog === 'settings' && <PlaySettingsDialog puzzle={puzzle} onClose={() => setDialog(null)} />}
       {dialog === 'retry' && (
         <RetryDialog
           unfinished={started && !complete}
           onClose={() => setDialog(null)}
-          onSameCut={() => void retry(current.seed)}
-          onNewCut={() => void retry(randomSeed())}
-          onNewSettings={() => onNewSettings({ ...puzzle, settings: { ...puzzle.settings, seed: current.seed } })}
+          onSamePieces={() => void retry()}
+          onNewPieces={() => void recut()}
+          onNewSettings={() => onNewSettings(puzzle)}
         />
+      )}
+      {dialog === 'failed' && (
+        <Dialog title="Puzzle not created" onClose={() => setDialog(null)}>
+          <p className="text-muted">{NOT_SAVED}</p>
+        </Dialog>
       )}
       {dialog === 'won' && (
         <Dialog title="Puzzle complete" onClose={() => setDialog(null)}>

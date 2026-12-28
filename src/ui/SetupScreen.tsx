@@ -1,14 +1,17 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useApp } from '../app/context'
-import type { Cut, PuzzleStyle } from '../core/contracts'
+import { NOT_SAVED } from '../app/library'
+import { isPuzzleFile, PuzzleFileError } from '../app/puzzleFile'
+import type { Cut, PlayOptions, PuzzleStyle, ShapeParam, ShapeValues, ShapeVariance } from '../core/contracts'
 import { toSvgPath } from '../core/curve'
+import { plainBackground } from '../core/background'
+import { MAX_PIECES, MIN_PIECES } from '../core/limits'
 import { MAX_SEED, randomSeed } from '../core/rng'
 import type { ImportedImage, PuzzleRecord, PuzzleSettings } from '../services/contracts'
 import { resolveStyle, styles } from '../styles/registry'
+import { backgroundStyle } from './background'
+import { BackgroundPicker } from './BackgroundPicker'
 import { Button, Icon, IconButton } from './kit'
-
-const MIN_PIECES = 4
-const MAX_PIECES = 500
 
 const freshSettings = (): PuzzleSettings => {
   const style = styles[0]
@@ -16,11 +19,12 @@ const freshSettings = (): PuzzleSettings => {
   return { styleId: style.id, shapeId: shape.id, shapeValues: shape.defaults, targetPieces: 100, seed: randomSeed() }
 }
 
-function Preview({ style, cut, image, mode, className }: {
+function Preview({ style, cut, image, mode, bevel, className }: {
   style: PuzzleStyle
   cut: Cut
   image: ImageBitmap | null
   mode: 'whole' | 'detail'
+  bevel: PlayOptions['bevel']
   className: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -30,8 +34,8 @@ function Preview({ style, cut, image, mode, className }: {
     const canvas = ref.current!
     canvas.width = Math.max(1, Math.round(aspect >= 1 ? longest : longest * aspect))
     canvas.height = Math.max(1, Math.round(aspect >= 1 ? longest / aspect : longest))
-    style.drawPreview({ canvas, image, cut, mode })
-  }, [style, cut, image, mode, aspect, longest])
+    style.drawPreview({ canvas, image, cut, mode, bevel })
+  }, [style, cut, image, mode, bevel, aspect, longest])
   return (
     <canvas
       ref={ref}
@@ -61,11 +65,12 @@ function PieceDropzone({ cut, over }: { cut: Cut; over: boolean }) {
 }
 
 export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; onCreated(id: string): void }) {
-  const { services, library } = useApp()
+  const { services, library, preferences: { bevel } } = useApp()
   const [imported, setImported] = useState<ImportedImage | null>(null)
   const [existing, setExisting] = useState<ImageBitmap | null>(null)
-  const [settings, setSettings] = useState<PuzzleSettings>(() => from?.settings ?? freshSettings())
-  const [title, setTitle] = useState(from?.title ?? '')
+  const [settings, setSettings] = useState<PuzzleSettings>(() => from?.definition ?? freshSettings())
+  const [background, setBackground] = useState(from?.background ?? plainBackground)
+  const [title, setTitle] = useState(() => (from ? library.titleAfter(from.title) : ''))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [over, setOver] = useState(false)
@@ -102,6 +107,9 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
     ? style.layout.plan({ imageWidth: image.width, imageHeight: image.height, targetPieces: settings.targetPieces })
     : null
 
+  // An untouched copy of an old puzzle keeps its pieces. Moving a slider changes them anyway, so it gets today's behaviour.
+  const current = Object.fromEntries(shape.params.filter((p) => p.hidden).map((p) => [p.key, shape.defaults[p.key]]))
+
   const change = (patch: Partial<PuzzleSettings>) => setSettings((s) => ({ ...s, ...patch }))
 
   async function choose(file: File | undefined) {
@@ -109,11 +117,14 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
     setBusy(true)
     setError(null)
     try {
+      if (isPuzzleFile(file.name)) return onCreated((await library.import(file)).id)
       const next = await services.importer.import(file)
       setImported(next)
       if (!title) setTitle(next.suggestedTitle)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'This image couldn’t be opened.')
+      const saving = isPuzzleFile(file.name) && !(e instanceof PuzzleFileError)
+      if (saving) console.error(e)
+      setError(saving ? NOT_SAVED : e instanceof Error ? e.message : 'This image couldn’t be opened.')
     } finally {
       setBusy(false)
     }
@@ -125,11 +136,11 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
     setError(null)
     try {
       const source = imported ? ({ kind: 'imported', image: imported } as const) : ({ kind: 'existing', from: from! } as const)
-      const puzzle = await library.create(title, source, settings)
+      const puzzle = await library.create(title, source, settings, background)
       onCreated(puzzle.id)
     } catch (e) {
       console.error(e)
-      setError('The puzzle couldn’t be saved. Storage may be full; deleting old puzzles can help.')
+      setError(NOT_SAVED)
       setBusy(false)
     }
   }
@@ -157,17 +168,40 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
     />
   )
 
+  const varied = shape.variance?.full ?? {}
+  const slider = (p: ShapeParam) => (
+    <div key={p.key}>
+      <label htmlFor={`shape-${p.key}`} className="text-sm font-medium">{p.label}</label>
+      <input
+        id={`shape-${p.key}`}
+        type="range"
+        min={p.min}
+        max={p.max}
+        step={p.step}
+        value={settings.shapeValues[p.key] ?? p.whenMissing?.(settings.shapeValues) ?? p.min}
+        onChange={(e) => change({ shapeValues: { ...settings.shapeValues, ...current, [p.key]: Number(e.target.value) } })}
+      />
+      <div className="flex justify-between text-xs text-muted" aria-hidden>
+        <span>{p.low}</span>
+        <span>{p.high}</span>
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden" {...dropProps}>
-      <section className="flex min-h-80 flex-1 items-center justify-center bg-table p-4 md:p-8 lg:min-h-0">
+      <section className="flex min-h-80 flex-[1_0_auto] items-center justify-center bg-table p-4 md:p-8 lg:min-h-0 lg:flex-1" style={image ? backgroundStyle(background) : undefined}>
         {image ? (
-          <Preview style={style} cut={cut} image={image} mode="whole" className="max-h-[55dvh] max-w-full lg:max-h-full" />
+          <Preview style={style} cut={cut} image={image} mode="whole" bevel={bevel} className="max-h-[55dvh] max-w-full lg:max-h-full" />
         ) : (
-          <div className="relative grid size-80 max-w-full place-items-center rounded-2xl has-focus-visible:outline-2 has-focus-visible:outline-accent md:size-[26rem]">
-            <PieceDropzone cut={cut} over={over} />
-            <div className="relative text-center">
+          <div className="relative flex max-w-full flex-col items-center gap-4 rounded-2xl p-2 has-focus-visible:outline-2 has-focus-visible:outline-accent">
+            <div className="relative size-60 max-w-full md:size-[24rem]">
+              <PieceDropzone cut={cut} over={over} />
+            </div>
+            {/* Under the piece, not in it: a deep hole can reach the middle. */}
+            <div className="text-center">
               <p className="text-lg font-semibold">{busy ? 'Opening…' : 'Choose an image'}</p>
-              <p className="text-sm text-muted">or drop one here</p>
+              <p className="text-sm text-muted">or drop one here, or a .jigsaw file</p>
             </div>
             {fileInput}
           </div>
@@ -241,27 +275,29 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
             })}
           </div>
           {image && (
-            <Preview style={style} cut={cut} image={image} mode="detail" className="size-52 self-center" />
+            <Preview style={style} cut={cut} image={image} mode="detail" bevel={bevel} className="size-52 self-center" />
           )}
-          {shape.params.map((p) => (
-            <div key={p.key}>
-              <label htmlFor={`shape-${p.key}`} className="text-sm font-medium">{p.label}</label>
-              <input
-                id={`shape-${p.key}`}
-                type="range"
-                min={p.min}
-                max={p.max}
-                step={p.step}
-                value={settings.shapeValues[p.key]}
-                onChange={(e) => change({ shapeValues: { ...settings.shapeValues, [p.key]: Number(e.target.value) } })}
-              />
-              <div className="flex justify-between text-xs text-muted" aria-hidden>
-                <span>{p.low}</span>
-                <span>{p.high}</span>
-              </div>
-            </div>
-          ))}
+          {shape.variance && (
+            <VarianceSlider
+              variance={shape.variance}
+              values={settings.shapeValues}
+              onChange={(values) => change({ shapeValues: { ...settings.shapeValues, ...current, ...values } })}
+            />
+          )}
+          {shape.params.filter((p) => !p.hidden && !(p.key in varied)).map(slider)}
+          {shape.variance && (
+            <details>
+              <summary className="text-sm font-medium">Fine-tune the variance</summary>
+              <div className="mt-3 flex flex-col gap-4">{shape.params.filter((p) => p.key in varied).map(slider)}</div>
+            </details>
+          )}
         </fieldset>
+
+        <div>
+          <h2 className="font-medium">Background</h2>
+          <p className="mb-3 text-sm text-muted">Saved with this puzzle. You can change it while playing.</p>
+          <BackgroundPicker value={background} onChange={setBackground} />
+        </div>
 
         <div>
           <label htmlFor="seed" className="font-medium">Seed</label>
@@ -288,6 +324,38 @@ export function SetupScreen({ from, onCreated }: { from: PuzzleRecord | null; on
           </Button>
         </div>
       </form>
+    </div>
+  )
+}
+
+/** Shows where the values are on average, since each can also be tuned alone. */
+function VarianceSlider({ variance, values, onChange }: {
+  variance: ShapeVariance
+  values: ShapeValues
+  onChange(values: ShapeValues): void
+}) {
+  const { label, low, high, none, full } = variance
+  const keys = Object.keys(full)
+  const shares = keys.map((k) => Math.min(1, Math.max(0, ((values[k] ?? none[k]) - none[k]) / (full[k] - none[k]))))
+  return (
+    <div>
+      <label htmlFor="shape-variance" className="text-sm font-medium">{label}</label>
+      <input
+        id="shape-variance"
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={shares.reduce((sum, s) => sum + s, 0) / keys.length}
+        onChange={(e) => {
+          const share = Number(e.target.value)
+          onChange(Object.fromEntries(keys.map((k) => [k, Number((none[k] + (full[k] - none[k]) * share).toFixed(4))])))
+        }}
+      />
+      <div className="flex justify-between text-xs text-muted" aria-hidden>
+        <span>{low}</span>
+        <span>{high}</span>
+      </div>
     </div>
   )
 }

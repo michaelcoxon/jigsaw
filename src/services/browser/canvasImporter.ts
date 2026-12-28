@@ -1,6 +1,6 @@
+import { MAX_PICTURE_SIDE as MAX_SIDE } from '../../core/limits'
 import type { ImageImporter } from '../contracts'
 
-const MAX_SIDE = 2400
 const THUMB_SIDE = 128
 
 function render(source: ImageBitmap, width: number, height: number, crop = false) {
@@ -19,7 +19,18 @@ function render(source: ImageBitmap, width: number, height: number, crop = false
   return canvas
 }
 
+const thumbnailOf = (source: ImageBitmap) =>
+  render(source, THUMB_SIDE, THUMB_SIDE, true).toDataURL('image/jpeg', 0.8)
+
 export const canvasImporter: ImageImporter = {
+  async open(blob) {
+    const source = await createImageBitmap(blob)
+    const { width, height } = source
+    const thumbnail = thumbnailOf(source)
+    source.close()
+    return { blob, width, height, thumbnail }
+  },
+
   async import(file) {
     let source: ImageBitmap
     try {
@@ -33,7 +44,7 @@ export const canvasImporter: ImageImporter = {
     const canvas = render(source, width, height)
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.92))
     if (!blob) throw new Error('This image could not be processed. Try a smaller one.')
-    const thumbnail = render(source, THUMB_SIDE, THUMB_SIDE, true).toDataURL('image/jpeg', 0.8)
+    const thumbnail = thumbnailOf(source)
     source.close()
     return {
       blob,

@@ -42,6 +42,13 @@ export function sample(curve: Curve, steps = 12): Vec[] {
   return out
 }
 
+/** Area inside the points once closed. Positive when they run clockwise on screen. */
+export const signedArea = (points: readonly Vec[]) =>
+  points.reduce((sum, p, i) => {
+    const q = points[(i + 1) % points.length]
+    return sum + p.x * q.y - q.x * p.y
+  }, 0) / 2
+
 export function boundsOf(points: readonly Vec[], pad = 0): Rect {
   let x0 = Infinity
   let y0 = Infinity

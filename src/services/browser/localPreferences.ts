@@ -1,13 +1,14 @@
-import type { Preferences, PreferencesStore } from '../contracts'
+import { plainBackground } from '../../core/background'
+import type { Background, Preferences, PreferencesStore } from '../contracts'
 
 const KEY = 'jigsaw.preferences'
 
 export const defaultPreferences: Preferences = {
-  surfaceColor: null,
-  surfaceTexture: 'plain',
   muted: false,
   showReference: false,
-  historyView: 'all',
+  holes: 'top',
+  seams: 'faint',
+  bevel: 'soft',
 }
 
 export const localPreferences: PreferencesStore = {
@@ -21,4 +22,14 @@ export const localPreferences: PreferencesStore = {
   async save(preferences) {
     localStorage.setItem(KEY, JSON.stringify(preferences))
   },
+}
+
+/** The background used to be one preference for every puzzle. Puzzles from then take it over. */
+export function earlierBackground(): Background {
+  try {
+    const { surfaceColor, surfaceTexture } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return { color: surfaceColor ?? plainBackground.color, texture: surfaceTexture ?? plainBackground.texture }
+  } catch {
+    return plainBackground
+  }
 }

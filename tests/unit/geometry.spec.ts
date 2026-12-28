@@ -1,17 +1,11 @@
 import { expect, test } from '@playwright/test'
 import type { ShapeValues, Vec } from '../../src/core/contracts'
-import { sample } from '../../src/core/curve'
+import { sample, signedArea } from '../../src/core/curve'
 import { chooseGrid, gridLayout } from '../../src/styles/classic2d/gridLayout'
 import { knobEdge } from '../../src/styles/classic2d/knobEdge'
 
 const cutWith = (values: ShapeValues, seed = 1, targetPieces = 25, imageWidth = 1200, imageHeight = 1000) =>
   gridLayout.cut({ imageWidth, imageHeight, targetPieces, seed, shape: knobEdge, values })
-
-const area = (pts: Vec[]) =>
-  pts.reduce((sum, p, i) => {
-    const q = pts[(i + 1) % pts.length]
-    return sum + p.x * q.y - q.x * p.y
-  }, 0) / 2
 
 const crosses = (a: Vec, b: Vec, c: Vec, d: Vec) => {
   const side = (p: Vec, q: Vec, r: Vec) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
@@ -37,7 +31,7 @@ test('the same seed repeats a cut and another seed changes it', () => {
 
 test('pieces cover the picture exactly', () => {
   const cut = cutWith(knobEdge.presets.at(-1)!.values)
-  const total = cut.pieces.reduce((sum, p) => sum + area(sample(p.outline, 24)), 0)
+  const total = cut.pieces.reduce((sum, p) => sum + signedArea(sample(p.outline, 24)), 0)
   expect(total).toBeCloseTo(cut.width * cut.height, 3)
 })
 
@@ -48,22 +42,89 @@ test('with everything at zero, pieces are plain rectangles', () => {
   }
 })
 
-test('outlines never cross themselves, even at the extremes', () => {
-  const keys = knobEdge.params.map((p) => p.key)
-  for (let mask = 0; mask < 2 ** keys.length; mask++) {
-    const values = Object.fromEntries(keys.map((k, i) => [k, (mask >> i) & 1]))
-    for (const [seed, w, h, n] of [[1, 1200, 1000, 100], [2, 1000, 1000, 100], [3, 900, 1600, 100], [4, 2000, 1000, 5], [5, 1000, 1000, 100], [6, 1300, 1000, 100]]) {
-      for (const piece of cutWith(values, seed, n, w, h).pieces) {
-        const pts = sample(piece.outline, 8).slice(0, -1)
-        for (let i = 0; i < pts.length; i++) {
-          for (let j = i + 2; j < pts.length; j++) {
-            if (i === 0 && j === pts.length - 1) continue
-            if (crosses(pts[i], pts[i + 1], pts[j], pts[(j + 1) % pts.length])) {
-              throw new Error(`Piece ${piece.id} crosses itself: ${JSON.stringify({ values, seed, w, h })}`)
-            }
+/** Whether an outline crosses itself anywhere. */
+function crossesItself(pts: Vec[]) {
+  const at = (i: number) => pts[i % pts.length]
+  const apart = (a: number, b: number, c: number, d: number) => Math.max(a, b) < Math.min(c, d) || Math.max(c, d) < Math.min(a, b)
+  for (let i = 0; i < pts.length; i++) {
+    const [p, q] = [at(i), at(i + 1)]
+    for (let j = i + 2; j < pts.length; j++) {
+      if (i === 0 && j === pts.length - 1) continue
+      const [r, s] = [at(j), at(j + 1)]
+      if (apart(p.x, q.x, r.x, s.x) || apart(p.y, q.y, r.y, s.y)) continue
+      if (crosses(p, q, r, s)) return true
+    }
+  }
+  return false
+}
+
+const pictures = [[1, 1200, 1000, 100], [2, 1000, 1000, 100], [3, 900, 1600, 100], [4, 2000, 1000, 5], [5, 1000, 1000, 100], [6, 1300, 1000, 100]]
+
+/** Every mix of lowest and highest values, for fitted puzzles and for those from before fitting. */
+const extremes = [0, 1].flatMap((fitted) => {
+  const params = knobEdge.params.filter((p) => !p.hidden && (fitted || !['sweep', 'lean', 'mix'].includes(p.key)))
+  return Array.from({ length: 2 ** params.length }, (_, mask) => ({
+    values: { ...Object.fromEntries(params.map((p, i) => [p.key, (mask >> i) & 1 ? p.max : p.min])), fitted },
+    // There are many more fitted mixes, so each takes a turn with two of the pictures.
+    pictures: fitted ? [pictures[mask % 6], pictures[(mask + 1 + (mask >> 3)) % 6]] : pictures,
+  }))
+})
+
+// In parts, so they can run side by side.
+const PARTS = 24
+for (let part = 0; part < PARTS; part++) {
+  test(`outlines never cross themselves, even at the extremes (${part + 1} of ${PARTS})`, () => {
+    for (let i = part; i < extremes.length; i += PARTS) {
+      const { values, pictures } = extremes[i]
+      for (const [seed, w, h, n] of pictures) {
+        for (const piece of cutWith(values, seed, n, w, h).pieces) {
+          if (crossesItself(sample(piece.outline, 8).slice(0, -1))) {
+            throw new Error(`Piece ${piece.id} crosses itself: ${JSON.stringify({ values, seed, w, h })}`)
           }
         }
       }
     }
-  }
+  })
+}
+
+test('the variance scale runs from square pieces to the Random preset', () => {
+  const { none, full } = knobEdge.variance!
+  const square = cutWith({ ...knobEdge.defaults, ...none })
+  const { cols, rows } = chooseGrid({ imageWidth: 1200, imageHeight: 1000, targetPieces: 25 })
+  square.pieces.forEach(({ outline }, id) => {
+    expect(outline.start.x).toBeCloseTo(((id % cols) * square.width) / cols, 6)
+    expect(outline.start.y).toBeCloseTo((Math.floor(id / cols) * square.height) / rows, 6)
+  })
+  expect(knobEdge.presets.find((p) => p.id === 'random')!.values).toMatchObject(full)
+})
+
+test('position and corner settings move connectors and corners, and leave the picture border square', () => {
+  const calm = { ...knobEdge.defaults, position: 0, corner: 0 }
+  const corners = (values: ShapeValues) => cutWith(values, 3, 100).pieces.map((p) => p.outline.start)
+  expect(corners({ ...calm, position: 0.1 })).toEqual(corners(calm))
+  const moved = corners({ ...calm, corner: 0.1 })
+  expect(moved).not.toEqual(corners(calm))
+  expect(moved[0]).toEqual({ x: 0, y: 0 })
+  expect(cutWith({ ...calm, position: 0.1 }, 3).pieces[0].outline).not.toEqual(cutWith(calm, 3).pieces[0].outline)
+})
+
+test('the sliders move connectors and corners a long way', () => {
+  const { position, corner } = Object.fromEntries(knobEdge.params.map((p) => [p.key, p.max]))
+  const cut = cutWith({ ...knobEdge.defaults, position, corner }, 1, 400)
+  // The far end of each top edge's knob, as a share of the way along.
+  const along = cut.pieces.slice(40).map(({ outline: { start, segments } }) => {
+    const end = segments[6][2]
+    const tip = segments[3][2]
+    return (tip.x - start.x) / (end.x - start.x)
+  })
+  expect(Math.min(...along)).toBeLessThan(0.3)
+  expect(Math.max(...along)).toBeGreaterThan(0.7)
+})
+
+test('a piece can be held by its holes', () => {
+  // Square bodies, so without its connectors each piece is exactly one cell.
+  const cut = cutWith({ ...knobEdge.defaults, ...knobEdge.variance!.none })
+  const cell = (cut.width * cut.height) / cut.pieces.length
+  for (const p of cut.pieces) expect(Math.abs(signedArea(sample(p.grip)) / cell - 1)).toBeLessThan(0.06)
+  for (const p of cutWith(knobEdge.presets.at(-1)!.values).pieces) expect(p.grip.segments.length).toBeGreaterThan(4)
 })

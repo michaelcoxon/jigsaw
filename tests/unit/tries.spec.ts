@@ -1,15 +1,16 @@
 import { expect, test } from '@playwright/test'
-import { bestTry, changeFromPrevious, formatTime, groupByCut } from '../../src/core/tries'
+import { bestTry, changeFromPrevious, formatTime } from '../../src/core/tries'
+import { numberedTitle } from '../../src/core/titles'
 import type { TryRecord, TryStatus } from '../../src/services/contracts'
 
-const make = (id: string, seed: number, status: TryStatus, elapsedMs: number): TryRecord => ({
-  id, seed, status, elapsedMs, startedAt: 1, finishedAt: null, progress: 1,
+const make = (id: string, status: TryStatus, elapsedMs: number): TryRecord => ({
+  id, status, elapsedMs, startedAt: 1, finishedAt: null, progress: 1,
 })
 const tries = [
-  make('a', 5, 'completed', 90_000),
-  make('b', 9, 'completed', 80_000),
-  make('c', 5, 'unfinished', 10_000),
-  make('d', 5, 'completed', 85_000),
+  make('a', 'completed', 90_000),
+  make('b', 'completed', 80_000),
+  make('c', 'unfinished', 10_000),
+  make('d', 'completed', 85_000),
 ]
 
 test('best ignores unfinished tries', () => {
@@ -17,11 +18,17 @@ test('best ignores unfinished tries', () => {
   expect(bestTry([tries[2]])).toBeNull()
 })
 
-test('comparison depends on whether cuts are mixed or separate', () => {
-  const [first, second] = groupByCut(tries)
-  expect([first.label, first.best?.id, second.label, second.best?.id]).toEqual(['Cut 1', 'd', 'Cut 2', 'b'])
+test('compares with the completed try before', () => {
+  expect(changeFromPrevious(tries, tries[1])).toBe(-10_000)
   expect(changeFromPrevious(tries, tries[3])).toBe(5_000)
-  expect(changeFromPrevious(first.tries, tries[3])).toBe(-5_000)
+  expect(changeFromPrevious(tries, tries[0])).toBeNull()
+})
+
+test('numbers the names of related puzzles', () => {
+  expect(numberedTitle('Lake', [])).toBe('Lake')
+  expect(numberedTitle('Lake', ['Lake'])).toBe('Lake 2')
+  expect(numberedTitle('Lake 2', ['Lake', 'Lake 2'])).toBe('Lake 3')
+  expect(numberedTitle('Route 66', ['Route 66'])).toBe('Route 66 2')
 })
 
 test('formats times', () => {

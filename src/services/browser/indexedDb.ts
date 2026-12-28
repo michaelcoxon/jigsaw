@@ -1,5 +1,7 @@
 import type { GameSnapshot } from '../../core/contracts'
 import type { ImageStore, ProgressStore, PuzzleRecord, PuzzleRepository } from '../contracts'
+import { earlierBackground } from './localPreferences'
+import { isCurrent, upgradePuzzles, type StoredPuzzle } from '../upgrade'
 
 type StoreName = 'puzzles' | 'images' | 'progress'
 
@@ -38,8 +40,28 @@ async function run<T>(
   })
 }
 
+/** Reads and rewrites in one transaction, so two open tabs can't both split the same puzzle. */
+async function upgradeStored(): Promise<PuzzleRecord[]> {
+  const db = await connect()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('puzzles', 'readwrite')
+    const store = tx.objectStore('puzzles')
+    let puzzles: PuzzleRecord[] = []
+    const request: IDBRequest<StoredPuzzle[]> = store.getAll()
+    request.onsuccess = () => {
+      puzzles = upgradePuzzles(request.result, earlierBackground())
+      for (const p of puzzles) store.put(p)
+    }
+    tx.oncomplete = () => resolve(puzzles)
+    tx.onerror = tx.onabort = () => reject(tx.error ?? request.error)
+  })
+}
+
 export const indexedDbPuzzles: PuzzleRepository = {
-  list: () => run<PuzzleRecord[]>('puzzles', 'readonly', (s) => s.getAll()),
+  async list() {
+    const stored = await run<StoredPuzzle[]>('puzzles', 'readonly', (s) => s.getAll())
+    return stored.every(isCurrent) ? stored : upgradeStored()
+  },
   save: async (puzzle) => void (await run('puzzles', 'readwrite', (s) => s.put(puzzle))),
   delete: (id) => run('puzzles', 'readwrite', (s) => s.delete(id)),
 }

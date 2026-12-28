@@ -2,7 +2,7 @@ import type { Game, GameOptions, Rect, Vec } from '../../core/contracts'
 import { Assembly, type Group } from '../../core/assembly'
 import { deriveRng } from '../../core/rng'
 import { nearby, ringScatter } from './ringScatter'
-import { createSprite, toPath2D } from './sprites'
+import { createSprite, paintSprite, toPath2D } from './sprites'
 
 const SCATTER_STREAM = 1_000_003
 const MIN_ZOOM = 0.03
@@ -18,7 +18,7 @@ interface Drag {
 }
 
 /** Classic flat jigsaw on a 2D canvas, with mouse, pen and touch input. */
-export function createCanvasGame({ host, image, cut, seed, snapshot, events }: GameOptions): Game {
+export function createCanvasGame({ host, image, cut, seed, snapshot, options: initialOptions, events }: GameOptions): Game {
   const canvas = document.createElement('canvas')
   canvas.className = 'absolute inset-0 size-full touch-none select-none'
   canvas.dataset.testid = 'board'
@@ -29,7 +29,17 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 
   const paths = cut.pieces.map((p) => toPath2D(p.outline))
-  const sprites = cut.pieces.map((p, i) => createSprite(p, paths[i], cut, image))
+  const grips = cut.pieces.map((p) => toPath2D(p.grip))
+  const shapes = cut.pieces.map((p, i) => ({ path: paths[i], bounds: p.bounds }))
+  const sprites = shapes.map((s) => createSprite(s, cut))
+  /** Pieces close enough for their joined edges to matter, including across corners. */
+  const nearbyPieces = cut.pieces.map(({ id, neighbours, bounds: a }) =>
+    [...new Set(neighbours.flatMap((n) => [n, ...cut.pieces[n].neighbours]))].filter((n) => {
+      const { bounds: b } = cut.pieces[n]
+      return n !== id && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }),
+  )
+  let options = initialOptions
 
   let size = { width: host.clientWidth || 1, height: host.clientHeight || 1 }
   const assembly: Assembly<Vec> =
@@ -39,6 +49,22 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
       nearby,
       ringScatter.place(cut, deriveRng(seed, SCATTER_STREAM), size.width / size.height),
     )
+
+  /** What each sprite was last painted with, so a join only repaints the pieces it touched. */
+  const painted: string[] = []
+  function paint() {
+    for (const { id } of cut.pieces) {
+      const group = assembly.groupContaining(id)
+      const joined =
+        options.seams === 'full' ? [] : nearbyPieces[id].filter((n) => assembly.groupContaining(n) === group)
+      const look = `${options.bevel} ${options.seams} ${joined}`
+      if (painted[id] === look) continue
+      painted[id] = look
+      const { seams, bevel } = options
+      paintSprite(sprites[id], shapes[id], cut, image, { seams, bevel, joined: joined.map((n) => shapes[n]) })
+    }
+  }
+  paint()
 
   /** World point at the middle of the board, and screen pixels per world unit. */
   let centre: Vec = { x: 0, y: 0 }
@@ -112,7 +138,13 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
     // Screen-space tests need an identity transform.
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.lineWidth = reach * 2
-    for (const forgiving of reach > 0 ? [false, true] : [false]) {
+    const inside = (id: number, x: number, y: number) => ctx.isPointInPath(paths[id], x, y)
+    const held = (id: number, x: number, y: number) => inside(id, x, y) || ctx.isPointInPath(grips[id], x, y)
+    const near = (id: number, x: number, y: number) => ctx.isPointInStroke(paths[id], x, y)
+    // Each test runs over the whole pile before the next, so an earlier one always wins.
+    const tests = options.holes === 'top' ? [held] : [inside, held]
+    if (reach > 0) tests.push(near)
+    for (const hits of tests) {
       for (let g = groups.length - 1; g >= 0; g--) {
         const { pose, pieces } = groups[g]
         const x = world.x - pose.x
@@ -120,7 +152,7 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
         for (const id of pieces) {
           const b = cut.pieces[id].bounds
           if (x < b.x - reach || y < b.y - reach || x > b.x + b.width + reach || y > b.y + b.height + reach) continue
-          if (forgiving ? ctx.isPointInStroke(paths[id], x, y) : ctx.isPointInPath(paths[id], x, y)) return id
+          if (hits(id, x, y)) return id
         }
       }
     }
@@ -174,6 +206,7 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
     const tolerance = Math.min(26, Math.max(13, 12 / zoom))
     const added = assembly.settle(group, tolerance)
     if (added.length) {
+      paint()
       if (!reducedMotion) flash = { pieces: [...group.pieces], start: performance.now() }
       events.onJoin()
     }
@@ -301,6 +334,26 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
           return { x: s.x + r.left, y: s.y + r.top }
         },
         solved: (id: number) => cut.pieces[id].centre,
+        /** The middle of one of the piece's holes, relative to its centre, in world units. */
+        hole: (id: number) => {
+          const { bounds: b, centre: c } = cut.pieces[id]
+          ctx.setTransform(1, 0, 0, 1, 0, 0)
+          let best: { x: number; y: number; depth: number } | null = null
+          for (let x = b.x; x < b.x + b.width; x += 3) {
+            for (let y = b.y; y < b.y + b.height; y += 3) {
+              let depth = 0
+              const clear = (r: number) =>
+                [0, 1, 2, 3, 4, 5, 6, 7].every((i) => {
+                  const px = x + r * Math.cos((i * Math.PI) / 4)
+                  const py = y + r * Math.sin((i * Math.PI) / 4)
+                  return ctx.isPointInPath(grips[id], px, py) && !ctx.isPointInPath(paths[id], px, py)
+                })
+              while (depth < 20 && clear(depth + 1)) depth++
+              if (depth > (best?.depth ?? 0)) best = { x: x - c.x, y: y - c.y, depth }
+            }
+          }
+          return best
+        },
       },
     })
   }
@@ -312,6 +365,11 @@ export function createCanvasGame({ host, image, cut, seed, snapshot, events }: G
     snapshot: () => assembly.snapshot(),
     zoomBy: (factor) => zoomAt({ x: size.width / 2, y: size.height / 2 }, factor),
     fit,
+    setOptions(next) {
+      options = next
+      paint()
+      invalidate()
+    },
     dispose() {
       cancelAnimationFrame(frame)
       observer.disconnect()

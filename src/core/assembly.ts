@@ -67,11 +67,15 @@ export class Assembly<Pose> {
     this.order = [...this.order.filter((g) => g !== group), group]
   }
 
-  /** Joins everything that now fits and returns the pieces that were added to the group. */
+  /**
+   * Joins everything that now fits and returns the pieces that were added to the group.
+   * The side with fewer pieces moves to the other, so a large section never shifts to meet
+   * a loose piece. When they are equal, the group that was just dropped moves.
+   */
   settle(group: Group<Pose>, tolerance: number): number[] {
     const added: number[] = []
     for (let match = this.findFit(group, tolerance); match; match = this.findFit(group, tolerance)) {
-      group.pose = match.pose
+      if (match.pieces.length >= group.pieces.length) group.pose = match.pose
       for (const p of match.pieces) this.groupOf[p] = group
       group.pieces.push(...match.pieces)
       added.push(...match.pieces)
@@ -86,13 +90,16 @@ export class Assembly<Pose> {
     return { version: 1, groups: this.order.map(({ pose, pieces }) => ({ pose, pieces: [...pieces] })) }
   }
 
+  /** The heaviest group that fits, so that the others then move to it. */
   private findFit(group: Group<Pose>, tolerance: number) {
+    let best: Group<Pose> | null = null
     for (const p of group.pieces) {
       for (const n of this.pieces[p].neighbours) {
         const other = this.groupOf[n]
-        if (other !== group && this.rule.fits(group.pose, other.pose, tolerance)) return other
+        if (other === group || other.pieces.length <= (best?.pieces.length ?? 0)) continue
+        if (this.rule.fits(group.pose, other.pose, tolerance)) best = other
       }
     }
-    return null
+    return best
   }
 }
